@@ -775,7 +775,7 @@ function ReceiptForm({
           className="mt-1 w-full rounded-xl border border-zinc-300 bg-white px-3 py-3 text-lg tabular-nums outline-none focus:border-zinc-900"
         />
         <p className="mt-2 text-sm text-zinc-500">
-          {eachCents == null
+          {eachCents == null || parsedQuantity == null || parsedCents == null
             ? "Bought 4 for $140? Set quantity to 4 and total paid to 140."
             : exactSplit
               ? `${parsedQuantity} for ${formatCents(parsedCents)} is ${formatCents(eachCents)} each.`
