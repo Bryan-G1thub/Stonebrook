@@ -1,0 +1,24 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>Overlay</title>
+<style>
+body{margin:0;background:transparent;font:800 48px/1 system-ui,-apple-system,Segoe UI,sans-serif;color:#fff;text-shadow:0 2px 8px #000a}
+.box{display:inline-flex;gap:18px;padding:14px 22px;border-radius:16px;background:#000a}
+.lbl{font-size:16px;font-weight:600;opacity:.8;margin-bottom:6px}.up{color:#2fd27a}.dn{color:#ff5c5c}
+</style></head><body>
+<!-- In OBS: Browser Source → http://localhost:3000/overlay?key=YOUR_OVERLAY_KEY -->
+<div class="box">
+  <div><div class="lbl">STREAM</div><div id="sv">$0.00</div></div>
+  <div><div class="lbl" id="rl">ROUND</div><div id="rv">$0.00</div></div>
+</div>
+<script>
+const q=new URLSearchParams(location.search);
+const key=q.get("key");
+const f=n=>(n<0?"-$":"$")+Math.abs(n).toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2});
+function paint(el,n){el.textContent=f(n);el.className=n>=0?"up":"dn"}
+new EventSource("/events"+(key?"?key="+encodeURIComponent(key):"")).onmessage=e=>{const s=JSON.parse(e.data).current;if(!s)return;
+  const r=s.rounds[s.rounds.length-1];
+  paint(document.getElementById("sv"), s.totals.net);
+  document.getElementById("rl").textContent=r.name.toUpperCase();
+  paint(document.getElementById("rv"), r.net);
+};
+</script></body></html>

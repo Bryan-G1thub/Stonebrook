@@ -32,6 +32,10 @@ yarn-error.log*
 
 # env files (can opt-in for committing if needed)
 .env*
+!tracker/.env.example
+
+# break tracker shop data (tokens, streams, session secret)
+/tracker/data/
 
 # vercel
 .vercel

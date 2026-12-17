@@ -1,0 +1,166 @@
+<!DOCTYPE html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Break Tracker</title>
+<style>
+:root{--bg:#0e0f12;--card:#17191e;--c2:#1f2229;--line:#2a2e37;--t:#eef0f4;--m:#8d94a3;--up:#2fd27a;--dn:#ff5c5c;--acc:#6aa8ff;--warn:#ffb84d}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--t);font:15px/1.4 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
+.wrap{max-width:1100px;margin:0 auto;padding:14px}.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.sp{flex:1}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px;margin-top:12px}
+.m{color:var(--m);font-size:13px}button,input,select{font:inherit;color:var(--t);background:var(--c2);border:1px solid var(--line);border-radius:10px;padding:9px 12px}
+button{cursor:pointer}button.pri{background:var(--acc);border-color:var(--acc);color:#071324;font-weight:600}button.sm{padding:4px 9px;font-size:13px}
+.big{font-size:44px;font-weight:800;letter-spacing:-1px;font-variant-numeric:tabular-nums}.up{color:var(--up)}.dn{color:var(--dn)}
+.cost{display:flex;gap:8px;align-items:center;margin-top:8px}.cost .nm{flex:1;min-width:140px}.cost .amt{width:96px;text-align:right}
+.stats{display:grid;grid-template-columns:repeat(5,1fr);gap:8px;margin-top:10px}.stat{background:var(--c2);border-radius:10px;padding:9px}.stat b{display:block;font-size:18px;font-variant-numeric:tabular-nums}
+.g2{display:grid;grid-template-columns:1.2fr 1fr;gap:12px}@media(max-width:800px){.g2{grid-template-columns:1fr}.stats{grid-template-columns:repeat(2,1fr)}}
+.step{display:flex;gap:6px;align-items:center}.step input{width:72px;text-align:center;font-size:22px;font-weight:700}.step button{width:46px;height:46px;font-size:22px;padding:0}
+label.f{display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--m)}
+.ord{display:flex;gap:8px;align-items:center;padding:7px 2px;border-bottom:1px solid var(--line)}.ord .w{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ord .a{width:80px;text-align:right;font-weight:700;font-variant-numeric:tabular-nums}.ord.failed .a,.ord.failed .w{text-decoration:line-through;color:var(--m)}
+.ordwrap{border-bottom:1px solid var(--line)}.ordwrap.flagged{box-shadow:inset 3px 0 0 var(--warn)}
+.ordwrap .ord{border-bottom:0}
+details.brk summary{cursor:pointer;padding:0 2px 8px;list-style:none}
+details.brk summary::-webkit-details-marker{display:none}
+.lines{padding:0 8px 10px 28px;font-size:13px}
+.lines div{display:flex;justify-content:space-between;gap:12px;padding:2px 0}
+.lines .hot{color:var(--warn)}
+.tag{font-size:11px;padding:2px 7px;border-radius:99px;border:1px solid var(--line)}.tag.paid{color:var(--up)}.tag.pending{color:var(--warn)}.tag.failed{color:var(--dn)}
+.list{max-height:420px;overflow:auto}.rd{display:flex;gap:8px;align-items:center;padding:9px;border-radius:10px}.rd.on{background:var(--c2);outline:1px solid var(--acc)}
+.rd .pl{width:90px;text-align:right;font-weight:700}.dot{width:9px;height:9px;border-radius:50%;display:inline-block;background:var(--m)}.dot.ok{background:var(--up)}.dot.err{background:var(--dn)}
+kbd{background:var(--c2);border:1px solid var(--line);border-radius:5px;padding:0 5px;font-size:12px}
+</style></head><body><div class="wrap">
+<div class="row">
+  <b style="font-size:18px">🎡 Break Tracker</b>
+  <a href="/logout" class="m">Log out</a>
+  <span class="m"><span class="dot" id="dot"></span> <span id="mode"></span> · <span id="poll"></span></span>
+  <span class="sp"></span>
+  <select id="hist"></select>
+  <button id="startBtn" class="pri">Start stream</button>
+  <button id="endBtn">End stream</button>
+</div>
+<div id="connect" class="card" style="display:none">Not connected to TikTok Shop. Fill in <code>.env</code> then open <a href="/connect" style="color:var(--acc)">/connect</a>, or run with <code>MOCK=1</code> to test.</div>
+
+<div id="main" style="display:none">
+  <div class="card">
+    <div class="row"><div class="pair">
+        <div><div class="m">Stream</div><div class="big" id="net"></div><div class="m" id="sname"></div></div>
+        <div><div class="m">This round</div><div class="big" id="liveRound"></div><div class="m" id="liveRoundName"></div></div>
+      </div>
+      <span class="sp"></span>
+      <label class="f">Fee %<input id="fee" inputmode="decimal" style="width:80px"></label>
+      <a id="csv" href="/api/export.csv"><button class="sm">CSV</button></a>
+    </div>
+    <div class="stats">
+      <div class="stat"><span class="m">Paid</span><b id="tRev"></b></div>
+      <div class="stat"><span class="m">Pending pay</span><b id="tPend" style="color:var(--warn)"></b></div>
+      <div class="stat"><span class="m">Pack cost</span><b id="tCost"></b></div>
+      <div class="stat"><span class="m">Fees</span><b id="tFee"></b></div>
+      <div class="stat"><span class="m">Failed</span><b id="tFail" style="color:var(--dn)"></b></div>
+    </div>
+  </div>
+  <div class="g2">
+    <div class="card">
+      <div class="row"><b id="rname" style="font-size:17px"></b><span class="sp"></span><span class="big" id="rnet" style="font-size:26px"></span></div>
+      <div class="row" style="margin-top:12px;gap:18px;align-items:flex-end">
+        <label class="f">Packs<div class="step"><button id="pm">−</button><input id="packs" inputmode="numeric"><button id="pp">+</button></div></label>
+        <label class="f">$ / pack<input id="ppp" inputmode="decimal" style="width:110px;font-size:22px;font-weight:700"></label>
+        <span class="sp"></span><button class="pri" id="nr" style="height:46px">Next round <kbd>N</kbd></button>
+      </div>
+      <div class="m" style="margin-top:8px">Cost <b id="rcost"></b> · paid <b id="rrev"></b> · <span id="rcnt"></span></div>
+      <div id="costs"></div>
+      <div class="row" style="margin-top:8px"><input id="cname" placeholder="Other cost"><input id="camt" placeholder="$" inputmode="decimal" style="width:90px"><button id="cadd" class="pri" title="Add a cost">+</button></div>
+      <div class="list" id="orders" style="margin-top:10px;border-top:1px solid var(--line)"></div>
+      <details style="margin-top:10px"><summary class="m">Add a sale by hand (off-TikTok)</summary>
+        <div class="row" style="margin-top:8px"><input id="mb" placeholder="buyer"><input id="ma" placeholder="$" inputmode="decimal" style="width:90px"><button id="madd">Add</button></div></details>
+    </div>
+    <div class="card"><b>Rounds</b><div class="list" id="rounds" style="margin-top:8px"></div>
+      <div class="m" style="margin-top:8px">Hotkeys: <kbd>N</kbd> next round · <kbd>+</kbd>/<kbd>−</kbd> packs</div></div>
+  </div>
+</div>
+</div>
+<script>
+const $=id=>document.getElementById(id);
+const $$=(n)=>(n<0?"-$":"$")+Math.abs(n).toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2});
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const post=async(p,b={})=>{const r=await fetch(p,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(b)});if(r.status===401)location.href="/login";return r};
+let S=null, viewRound=null;
+const idle=el=>document.activeElement!==el;
+
+function render(){
+  const st=S; if(!st) return;
+  $("mode").textContent=st.mode==="live"?"LIVE":st.mode==="mock"?"MOCK DATA":"not connected";
+  $("poll").textContent=st.poll.msg;
+  $("dot").className="dot "+(st.poll.msg.startsWith("error")?"err":st.poll.ok?"ok":"");
+  $("connect").style.display=st.mode==="not-connected"?"block":"none";
+  $("hist").innerHTML=st.history.map(h=>`<option value="${h.id}">${esc(h.name)} (${$$(h.net)})${h.end?"":" ● live"}</option>`).join("")||"<option>no streams</option>";
+  const s=st.current; $("main").style.display=s?"block":"none"; $("endBtn").disabled=!s||!!s.end;
+  if(!s) return; $("hist").value=s.id;
+  const t=s.totals;
+  $("sname").textContent=(s.end?"ended":"paid − fees − pack cost");
+  $("net").textContent=$$(t.net); $("net").className="big "+(t.net>=0?"up":"dn");
+  $("tRev").textContent=$$(t.rev); $("tPend").textContent=$$(t.pending); $("tCost").textContent=$$(t.cost); $("tFee").textContent=$$(t.fee); $("tFail").textContent=$$(t.fail);
+  if(idle($("fee"))) $("fee").value=s.feePct||0;
+  const last=s.rounds[s.rounds.length-1];
+  $("liveRound").textContent=$$(last.net); $("liveRound").className="big "+(last.net>=0?"up":"dn");
+  $("liveRoundName").textContent=last.name+(s.end?" · ended":" · live");
+  const r=s.rounds.find(x=>x.id===viewRound)||last;
+  $("rname").textContent=r.name+(r.id===last.id?" · live":"");
+  $("rnet").textContent=$$(r.net); $("rnet").className="big "+(r.net>=0?"up":"dn");
+  if(idle($("packs"))) $("packs").value=r.packs; if(idle($("ppp"))) $("ppp").value=r.ppp||"";
+  $("rcost").textContent=$$(r.cost); $("rrev").textContent=$$(r.rev);
+  $("rcnt").textContent=`${r.n} paid`+(r.pending?` · ${$$(r.pending)} pending`:"")+(r.fail?` · ${$$(r.fail)} failed`:"");
+  if (!$("costs").contains(document.activeElement)) {
+    $("costs").innerHTML=(r.costs||[]).map(c=>`<div class="cost"><span class="nm">${esc(c.name)}</span><input class="amt" data-cost="${esc(c.id)}" inputmode="decimal" value="${c.amount?c.amount:""}" placeholder="0">${c.preset?"":`<button class="sm" data-del="${esc(c.id)}">✕</button>`}</div>`).join("");
+  }
+  const opts=s.rounds.map(x=>`<option value="${x.id}">${esc(x.name)}</option>`).join("");
+  const opened=new Set([...document.querySelectorAll("#orders details[open]")].map(d=>d.dataset.id));
+  const cents=n=>Math.round(n*100)/100;
+  const kept=o=>{const sale=o.parts?o.parts.sale:o.amount;return cents(sale-sale*(s.feePct||0)/100)};
+  $("orders").innerHTML=r.orders.slice().reverse().map(o=>{
+    const p=o.parts;
+    const fee=cents((p?p.sale:o.amount)*(s.feePct||0)/100);
+    const rows=p?[
+      `<div><span>Sale</span><b>${$$(p.sale)}</b></div>`,
+      `<div><span>Referral ${s.feePct||0}%</span><b>−${$$(fee)}</b></div>`,
+      ...p.lines.map(l=>`<div class="${l.flag?"hot":"m"}"><span>${esc(l.label)}${l.flag?" · flag":""}</span><b>${$$(l.amount)}</b></div>`),
+      `<div><span>Counted</span><b>${$$(kept(o))}</b></div>`
+    ].join(""):"";
+    return `<div class="ordwrap ${o.status}${p&&p.flag?" flagged":""}"><div class="ord">
+    <span class="w">${esc(o.buyer)}${o.manual?' <span class="m">(manual)</span>':""}</span>
+    <span class="tag ${o.status}">${o.status}</span>
+    ${p&&p.flag?'<span class="tag" style="color:var(--warn)">flag</span>':""}
+    <span class="a">${$$(kept(o))}</span>
+    ${o.manual?`<button class="sm" data-tog="${o.id}">${o.status==="paid"?"Fail":"Paid"}</button><button class="sm" data-del="${o.id}">✕</button>`:""}
+    <select class="sm" data-move="${o.id}" title="Move to round" style="padding:3px 4px;font-size:12px">${opts}</select></div>
+    ${p?`<details class="brk" data-id="${esc(o.id)}" ${opened.has(o.id)?"open":""}><summary class="m">Breakdown</summary><div class="lines">${rows}</div></details>`:""}
+    </div>`;
+  }).join("")||'<div class="m" style="padding:12px 0">No orders yet this round — they show up on their own.</div>';
+  document.querySelectorAll("[data-move]").forEach(el=>el.value=r.id);
+  $("rounds").innerHTML=s.rounds.slice().reverse().map(x=>`<div class="rd ${x.id===r.id?"on":""}" data-r="${x.id}" style="cursor:pointer">
+    <div style="flex:1"><div>${esc(x.name)}</div><div class="m">${x.packs} × ${$$(x.ppp)} · ${x.n} paid${x.fail?" · "+$$(x.fail)+" failed":""}</div></div>
+    <div class="pl ${x.net>=0?"up":"dn"}">${$$(x.net)}</div></div>`).join("");
+}
+const es=new EventSource("/events");
+es.onmessage=e=>{S=JSON.parse(e.data);render();};
+es.onerror=()=>{fetch("/api/state").then(r=>{if(r.status===401)location.href="/login"}).catch(()=>{})};
+
+const rid=()=>{const s=S.current;const last=s.rounds[s.rounds.length-1];return (s.rounds.find(x=>x.id===viewRound)||last).id};
+let tmr; const upd=b=>{clearTimeout(tmr);tmr=setTimeout(()=>post("/api/round/update",{id:rid(),...b}),300)};
+$("packs").oninput=e=>upd({packs:e.target.value}); $("ppp").oninput=e=>upd({ppp:e.target.value});
+const bump=d=>{const v=Math.max(0,(+$("packs").value||0)+d);$("packs").value=v;post("/api/round/update",{id:rid(),packs:v})};
+$("pp").onclick=()=>bump(1); $("pm").onclick=()=>bump(-1);
+$("nr").onclick=()=>{viewRound=null;post("/api/round/new")};
+$("startBtn").onclick=()=>{viewRound=null;post("/api/stream/start")};
+$("endBtn").onclick=()=>post("/api/stream/end");
+$("hist").onchange=e=>{viewRound=null;post("/api/stream/select",{id:e.target.value})};
+$("fee").oninput=e=>{clearTimeout(tmr);tmr=setTimeout(()=>post("/api/stream/fee",{feePct:e.target.value}),400)};
+$("rounds").onclick=e=>{const el=e.target.closest("[data-r]");if(!el)return;const s=S.current;viewRound=el.dataset.r===s.rounds[s.rounds.length-1].id?null:el.dataset.r;render()};
+$("orders").onclick=e=>{const d=e.target.dataset;if(d.tog)post("/api/manual/toggle",{id:d.tog});if(d.del)post("/api/manual/delete",{id:d.del})};
+$("orders").onchange=e=>{if(e.target.dataset.move)post("/api/order/move",{id:e.target.dataset.move,roundId:e.target.value})};
+$("madd").onclick=()=>{post("/api/manual/add",{buyer:$("mb").value,amount:$("ma").value});$("mb").value=$("ma").value=""};
+$("costs").oninput=e=>{const id=e.target.dataset.cost;if(!id)return;clearTimeout(tmr);tmr=setTimeout(()=>post("/api/round/cost",{roundId:rid(),costId:id,amount:e.target.value}),300)};
+$("costs").onclick=e=>{const id=e.target.dataset.del;if(id)post("/api/round/cost/delete",{roundId:rid(),costId:id})};
+$("cadd").onclick=()=>{const name=$("cname").value.trim();if(!name)return;post("/api/round/cost/add",{roundId:rid(),name,amount:$("camt").value});$("cname").value="";$("camt").value=""};
+document.addEventListener("keydown",e=>{if(["INPUT","SELECT","TEXTAREA"].includes(document.activeElement.tagName))return;
+  if(e.key==="n"||e.key==="N")$("nr").click(); if(e.key==="+"||e.key==="=")bump(1); if(e.key==="-")bump(-1);});
+</script></body></html>
