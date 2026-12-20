@@ -9,26 +9,22 @@ import {
   serverTimestamp,
   setDoc,
   updateDoc,
-  type Timestamp,
   type Unsubscribe,
 } from "firebase/firestore";
 import { inventoryDb } from "@/turbo-inventory/firebase";
 import { summarizeStream } from "./streamCalc";
-import {
-  PRESET_COSTS,
-  type BreakStream,
-  type CostLine,
-  type Round,
-  type StreamOrder,
-  type StreamSummary,
-} from "./streamTypes";
+import type { BreakStream, Round, StreamSummary } from "./streamTypes";
 import { turboWorkspaceId } from "./workspace";
+import {
+  copyCostLines,
+  ensureRoundOne,
+  makePresetCosts,
+  newId,
+  parseStream,
+} from "./streamParse";
 
+export { parseStream } from "./streamParse";
 export type { BreakStream, StreamSummary } from "./streamTypes";
-
-function uid() {
-  return `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
-}
 
 function workspaceId() {
   return turboWorkspaceId();
@@ -44,6 +40,40 @@ function streamRef(streamId: string) {
 
 function metaDoc() {
   return doc(inventoryDb(), "workspaces", workspaceId());
+}
+
+export type TikTokUiStatus = {
+  connected: boolean;
+  shopName: string | null;
+  lastPollAt: number | null;
+  lastPollOk: boolean | null;
+  lastPollMsg: string;
+  orderCount: number | null;
+};
+
+export function watchTikTokStatus(
+  onData: (status: TikTokUiStatus) => void,
+  onError?: (error: Error) => void,
+): Unsubscribe {
+  return onSnapshot(
+    metaDoc(),
+    (snap) => {
+      const tiktok = (snap.data()?.tiktok || {}) as Record<string, unknown>;
+      onData({
+        connected: tiktok.connected === true,
+        shopName: typeof tiktok.shopName === "string" ? tiktok.shopName : null,
+        lastPollAt:
+          typeof tiktok.lastPollAt === "number" ? tiktok.lastPollAt : null,
+        lastPollOk:
+          typeof tiktok.lastPollOk === "boolean" ? tiktok.lastPollOk : null,
+        lastPollMsg:
+          typeof tiktok.lastPollMsg === "string" ? tiktok.lastPollMsg : "idle",
+        orderCount:
+          typeof tiktok.orderCount === "number" ? tiktok.orderCount : null,
+      });
+    },
+    (error) => onError?.(error),
+  );
 }
 
 function liveOverlayDoc() {
@@ -136,136 +166,6 @@ export async function refreshLiveOverlay(streamId: string) {
   await publishOverlay(stream?.status === "live" ? stream : null);
 }
 
-function asMillis(value: unknown) {
-  if (typeof value === "number") return value;
-  if (value && typeof value === "object" && "toMillis" in value) {
-    return (value as Timestamp).toMillis();
-  }
-  return Date.now();
-}
-
-function presetCosts(): CostLine[] {
-  return PRESET_COSTS.map((name) => ({
-    id: uid(),
-    name,
-    amount: 0,
-    preset: true,
-  }));
-}
-
-function copyCosts(list?: CostLine[]) {
-  const source = list && list.length ? list : presetCosts();
-  return source.map((line) => ({
-    id: uid(),
-    name: line.name,
-    amount: Math.max(0, +line.amount || 0),
-    preset: !!line.preset,
-  }));
-}
-
-function parseOrder(raw: Record<string, unknown>): StreamOrder | null {
-  if (typeof raw.id !== "string") return null;
-  const status =
-    raw.status === "pending" || raw.status === "failed" ? raw.status : "paid";
-  return {
-    id: raw.id,
-    buyer: typeof raw.buyer === "string" ? raw.buyer : "buyer",
-    amount: typeof raw.amount === "number" ? raw.amount : Number(raw.amount) || 0,
-    status,
-    created: asMillis(raw.created),
-    roundId: typeof raw.roundId === "string" ? raw.roundId : "",
-    manual: !!raw.manual,
-    raw_status: typeof raw.raw_status === "string" ? raw.raw_status : undefined,
-  };
-}
-
-function parseRound(raw: Record<string, unknown>): Round | null {
-  if (typeof raw.id !== "string") return null;
-  const costs: CostLine[] = [];
-  if (Array.isArray(raw.costs)) {
-    for (const line of raw.costs) {
-      if (!line || typeof line !== "object") continue;
-      const item = line as Record<string, unknown>;
-      if (typeof item.id !== "string" || typeof item.name !== "string") continue;
-      costs.push({
-        id: item.id,
-        name: item.name,
-        amount: typeof item.amount === "number" ? item.amount : Number(item.amount) || 0,
-        preset: !!item.preset,
-      });
-    }
-  }
-
-  return {
-    id: raw.id,
-    name: typeof raw.name === "string" ? raw.name : "Round",
-    start: asMillis(raw.start),
-    packs: typeof raw.packs === "number" ? raw.packs : Number(raw.packs) || 0,
-    ppp: typeof raw.ppp === "number" ? raw.ppp : Number(raw.ppp) || 0,
-    costs,
-  };
-}
-
-export function parseStream(
-  id: string,
-  data: Record<string, unknown>,
-): BreakStream {
-  const status = data.status === "ended" || data.end != null ? "ended" : "live";
-  const rounds = Array.isArray(data.rounds)
-    ? data.rounds
-        .map((item) =>
-          item && typeof item === "object"
-            ? parseRound(item as Record<string, unknown>)
-            : null,
-        )
-        .filter((item): item is Round => !!item)
-    : [];
-
-  const orders: Record<string, StreamOrder> = {};
-  if (data.orders && typeof data.orders === "object") {
-    for (const [key, value] of Object.entries(data.orders as Record<string, unknown>)) {
-      if (!value || typeof value !== "object") continue;
-      const order = parseOrder(value as Record<string, unknown>);
-      if (order) orders[key] = order;
-    }
-  }
-
-  const manual = Array.isArray(data.manual)
-    ? data.manual
-        .map((item) =>
-          item && typeof item === "object"
-            ? parseOrder(item as Record<string, unknown>)
-            : null,
-        )
-        .filter((item): item is StreamOrder => !!item)
-    : [];
-
-  return {
-    id,
-    name: typeof data.name === "string" && data.name ? data.name : "Stream",
-    start: asMillis(data.start),
-    end: data.end == null ? null : asMillis(data.end),
-    feePct: typeof data.feePct === "number" ? data.feePct : Number(data.feePct) || 6,
-    status,
-    rounds,
-    orders,
-    manual,
-  };
-}
-
-function ensureRoundOne(stream: BreakStream): BreakStream {
-  if (stream.rounds.length > 0) return stream;
-  const round: Round = {
-    id: uid(),
-    name: "Round 1",
-    start: stream.start,
-    packs: 0,
-    ppp: 0,
-    costs: presetCosts(),
-  };
-  return { ...stream, rounds: [round] };
-}
-
 export function formatStreamWhen(start: number, end: number | null) {
   const startLabel = new Date(start).toLocaleString();
   if (!end) return `${startLabel} · live`;
@@ -336,9 +236,9 @@ export async function startStream(name: string) {
 
   const prev = existing[0];
   const start = Date.now();
-  const roundId = uid();
+  const roundId = newId();
   const stream: BreakStream = {
-    id: uid(),
+    id: newId(),
     name: name.trim() || `Stream ${new Date(start).toLocaleString()}`,
     start,
     end: null,
@@ -351,7 +251,7 @@ export async function startStream(name: string) {
         start,
         packs: 0,
         ppp: 0,
-        costs: presetCosts(),
+        costs: makePresetCosts(),
       },
     ],
     orders: {},
@@ -393,12 +293,12 @@ export async function newRound(streamId: string) {
   if (!stream || stream.status === "ended") return null;
   const last = stream.rounds[stream.rounds.length - 1];
   stream.rounds.push({
-    id: uid(),
+    id: newId(),
     name: `Round ${stream.rounds.length + 1}`,
     start: Date.now(),
     packs: last?.packs ?? 0,
     ppp: last?.ppp ?? 0,
-    costs: copyCosts(last?.costs),
+    costs: copyCostLines(last?.costs),
   });
   await writeStream(stream);
   return stream;
@@ -477,7 +377,7 @@ export async function addCost(
       costs: [
         ...round.costs,
         {
-          id: uid(),
+          id: newId(),
           name: trimmed,
           amount: Math.max(0, Number(amount) || 0),
           preset: false,
@@ -519,7 +419,7 @@ export async function addManualSale(
   const targetRound = roundId || last?.id;
   if (!targetRound) return null;
   stream.manual.push({
-    id: uid(),
+    id: newId(),
     buyer: buyer.trim() || "manual",
     amount: Math.max(0, Number(amount) || 0),
     status: "paid",

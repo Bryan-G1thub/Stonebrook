@@ -19,6 +19,8 @@ import {
   updateFee,
   updateRound,
   watchStream,
+  watchTikTokStatus,
+  type TikTokUiStatus,
 } from "@/dash/streams";
 import type { BreakStream } from "@/dash/streamTypes";
 
@@ -33,6 +35,7 @@ export default function StreamBoard({ streamId }: { streamId: string }) {
   const [costName, setCostName] = useState("");
   const [costAmount, setCostAmount] = useState("");
   const [copied, setCopied] = useState(false);
+  const [tiktok, setTiktok] = useState<TikTokUiStatus | null>(null);
 
   useEffect(() => {
     if (!user) return;
@@ -56,6 +59,11 @@ export default function StreamBoard({ streamId }: { streamId: string }) {
     if (!user) return;
     void refreshLiveOverlay(streamId);
   }, [user, streamId]);
+
+  useEffect(() => {
+    if (!user) return;
+    return watchTikTokStatus(setTiktok);
+  }, [user]);
 
   const summary = useMemo(
     () => (stream ? summarizeStream(stream) : null),
@@ -118,6 +126,9 @@ export default function StreamBoard({ streamId }: { streamId: string }) {
             </h1>
             <p className="mt-1 text-sm text-zinc-500">
               {live ? "Live" : "Ended"} · fee {summary.feePct}%
+              {tiktok
+                ? ` · TikTok ${tiktok.connected ? tiktok.lastPollMsg : "not connected"}`
+                : ""}
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">

@@ -10,7 +10,9 @@ import {
   listStreams,
   overlayUrl,
   startStream,
+  watchTikTokStatus,
   type StreamSummary,
+  type TikTokUiStatus,
 } from "@/dash/streams";
 
 function Streams() {
@@ -22,6 +24,7 @@ function Streams() {
   const [busy, setBusy] = useState(false);
   const [nameDraft, setNameDraft] = useState("");
   const [copied, setCopied] = useState(false);
+  const [tiktok, setTiktok] = useState<TikTokUiStatus | null>(null);
 
   const refresh = useCallback(async () => {
     if (!user) return;
@@ -47,6 +50,11 @@ function Streams() {
   useEffect(() => {
     void refresh();
   }, [refresh]);
+
+  useEffect(() => {
+    if (!user) return;
+    return watchTikTokStatus(setTiktok);
+  }, [user]);
 
   const live = streams.find((stream) => stream.status === "live") ?? null;
 
@@ -93,6 +101,41 @@ function Streams() {
         )}
 
         <section className="mt-6 rounded-2xl border border-zinc-200 bg-white p-5">
+          <p className="text-xs font-medium tracking-[0.14em] text-zinc-400 uppercase">
+            TikTok Shop
+          </p>
+          {tiktok?.connected ? (
+            <>
+              <h2 className="mt-1 text-lg font-semibold tracking-tight">
+                Connected
+                {tiktok.shopName ? ` · ${tiktok.shopName}` : ""}
+              </h2>
+              <p className="mt-2 text-sm text-zinc-500">
+                {tiktok.lastPollMsg}
+                {tiktok.lastPollAt
+                  ? ` · ${new Date(tiktok.lastPollAt).toLocaleTimeString()}`
+                  : ""}
+              </p>
+            </>
+          ) : (
+            <>
+              <h2 className="mt-1 text-lg font-semibold tracking-tight">
+                Not connected
+              </h2>
+              <p className="mt-2 text-sm text-zinc-500">
+                Connect once so live streams auto-pull orders.
+              </p>
+              <a
+                href="/api/tiktok/connect"
+                className="mt-4 flex w-full items-center justify-center rounded-2xl bg-zinc-900 py-3 text-sm font-medium text-white"
+              >
+                Connect TikTok
+              </a>
+            </>
+          )}
+        </section>
+
+        <section className="mt-4 rounded-2xl border border-zinc-200 bg-white p-5">
           {live ? (
             <>
               <p className="text-xs font-medium tracking-[0.14em] text-emerald-600 uppercase">

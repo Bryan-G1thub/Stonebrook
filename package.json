@@ -13,6 +13,7 @@
     "@vercel/analytics": "^1.6.1",
     "@zxing/browser": "^0.2.1",
     "firebase": "^13.5.0",
+    "firebase-admin": "^14.7.0",
     "framer-motion": "^12.24.7",
     "lucide-react": "^0.562.0",
     "motion": "^12.24.7",

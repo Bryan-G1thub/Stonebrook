@@ -16,6 +16,12 @@ export type Round = {
 
 export type OrderStatus = "paid" | "pending" | "failed";
 
+export type OrderParts = {
+  sale: number;
+  lines: { label: string; amount: number; flag: boolean }[];
+  flag: boolean;
+};
+
 export type StreamOrder = {
   id: string;
   buyer: string;
@@ -25,6 +31,7 @@ export type StreamOrder = {
   roundId: string;
   manual?: boolean;
   raw_status?: string;
+  parts?: OrderParts;
 };
 
 export type BreakStream = {
