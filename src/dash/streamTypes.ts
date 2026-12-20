@@ -41,6 +41,8 @@ export type BreakStream = {
   end: number | null;
   feePct: number;
   status: "live" | "ended";
+  /** Soft-delete timestamp; null/undefined = active. */
+  deletedAt: number | null;
   rounds: Round[];
   orders: Record<string, StreamOrder>;
   manual: StreamOrder[];
@@ -73,6 +75,7 @@ export type StreamSummary = {
   end: number | null;
   feePct: number;
   status: "live" | "ended";
+  deletedAt: number | null;
   totals: StreamTotals;
   rounds: RoundSummary[];
 };

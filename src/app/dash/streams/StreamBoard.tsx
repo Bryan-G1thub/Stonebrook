@@ -14,6 +14,9 @@ import {
   newRound,
   overlayUrl,
   refreshLiveOverlay,
+  restoreStream,
+  softDeleteStream,
+  trashDaysLeft,
   toggleManualSale,
   updateCostAmount,
   updateFee,
@@ -67,7 +70,7 @@ export default function StreamBoard({ streamId }: { streamId: string }) {
 
   // Hobby cron is daily only — while the board is open, poll TikTok every 15s.
   useEffect(() => {
-    if (!user || !stream || stream.status !== "live") return;
+    if (!user || !stream || stream.status !== "live" || stream.deletedAt) return;
 
     let cancelled = false;
     const tick = async () => {
@@ -135,6 +138,43 @@ export default function StreamBoard({ streamId }: { streamId: string }) {
     );
   }
 
+  if (stream.deletedAt) {
+    return (
+      <main className="min-h-dvh bg-zinc-50 text-zinc-900">
+        <div className="mx-auto max-w-lg px-4 pt-[max(1.5rem,env(safe-area-inset-top))]">
+          <Link
+            href="/dash/streams"
+            className="text-xs font-medium tracking-[0.16em] text-zinc-400 uppercase"
+          >
+            ← Streams
+          </Link>
+          <h1 className="mt-1 text-2xl font-semibold tracking-tight">
+            {stream.name}
+          </h1>
+          <p className="mt-3 text-sm text-zinc-500">
+            In Recently deleted · {trashDaysLeft(stream.deletedAt)}d left
+          </p>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={async () => {
+              setBusy(true);
+              try {
+                await restoreStream(stream.id);
+              } catch {
+                setError("Couldn't restore.");
+                setBusy(false);
+              }
+            }}
+            className="mt-6 w-full rounded-2xl bg-zinc-900 py-3.5 text-base font-medium text-white disabled:bg-zinc-300"
+          >
+            {busy ? "Restoring…" : "Restore stream"}
+          </button>
+        </div>
+      </main>
+    );
+  }
+
   const live = stream.status === "live";
 
   return (
@@ -189,6 +229,26 @@ export default function StreamBoard({ streamId }: { streamId: string }) {
                 </button>
               </>
             )}
+            <button
+              type="button"
+              disabled={busy}
+              onClick={async () => {
+                const ok = window.confirm(
+                  `Delete “${stream.name}”? It’ll sit in Recently deleted for 7 days.`,
+                );
+                if (!ok) return;
+                setBusy(true);
+                try {
+                  await softDeleteStream(stream.id);
+                } catch {
+                  setError("Couldn't delete.");
+                  setBusy(false);
+                }
+              }}
+              className="rounded-xl px-3 py-2 text-sm text-red-600"
+            >
+              Delete
+            </button>
             <button
               type="button"
               onClick={() => void signOutUser()}

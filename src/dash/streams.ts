@@ -1,5 +1,7 @@
 import {
   collection,
+  deleteDoc,
+  deleteField,
   doc,
   getDoc,
   getDocs,
@@ -25,6 +27,20 @@ import {
 
 export { parseStream } from "./streamParse";
 export type { BreakStream, StreamSummary } from "./streamTypes";
+
+/** Soft-deleted streams stay recoverable for this long, then are purged. */
+export const STREAM_TRASH_MS = 7 * 24 * 60 * 60 * 1000;
+
+export function trashDaysLeft(deletedAt: number) {
+  return Math.max(
+    0,
+    Math.ceil((deletedAt + STREAM_TRASH_MS - Date.now()) / (24 * 60 * 60 * 1000)),
+  );
+}
+
+function isTrashed(stream: { deletedAt: number | null }) {
+  return typeof stream.deletedAt === "number" && stream.deletedAt > 0;
+}
 
 function workspaceId() {
   return turboWorkspaceId();
@@ -163,7 +179,9 @@ export function overlayKeyOk(key: string | null) {
 /** Push current live totals to the public OBS doc (e.g. after opening an old live stream). */
 export async function refreshLiveOverlay(streamId: string) {
   const stream = await getStream(streamId);
-  await publishOverlay(stream?.status === "live" ? stream : null);
+  const live =
+    stream && stream.status === "live" && !isTrashed(stream) ? stream : null;
+  await publishOverlay(live);
 }
 
 export function formatStreamWhen(start: number, end: number | null) {
@@ -172,11 +190,85 @@ export function formatStreamWhen(start: number, end: number | null) {
   return `${startLabel} → ${new Date(end).toLocaleString()}`;
 }
 
-export async function listStreams(): Promise<StreamSummary[]> {
+async function loadAllStreamSummaries(): Promise<StreamSummary[]> {
   const snap = await getDocs(query(streamsCol(), orderBy("start", "desc")));
   return snap.docs.map((item) =>
     summarizeStream(ensureRoundOne(parseStream(item.id, item.data()))),
   );
+}
+
+/** Drop soft-deletes older than 7 days. Safe to call on page load. */
+export async function purgeExpiredDeletedStreams(
+  streams?: StreamSummary[],
+) {
+  const all = streams ?? (await loadAllStreamSummaries());
+  const cutoff = Date.now() - STREAM_TRASH_MS;
+  const expired = all.filter(
+    (stream) => isTrashed(stream) && (stream.deletedAt as number) < cutoff,
+  );
+  if (expired.length === 0) return all;
+  await Promise.all(expired.map((stream) => deleteDoc(streamRef(stream.id))));
+  const gone = new Set(expired.map((stream) => stream.id));
+  return all.filter((stream) => !gone.has(stream.id));
+}
+
+export async function listStreamBuckets(): Promise<{
+  active: StreamSummary[];
+  deleted: StreamSummary[];
+}> {
+  const remaining = await purgeExpiredDeletedStreams();
+  return {
+    active: remaining.filter((stream) => !isTrashed(stream)),
+    deleted: remaining
+      .filter((stream) => isTrashed(stream))
+      .sort((a, b) => (b.deletedAt || 0) - (a.deletedAt || 0)),
+  };
+}
+
+export async function listStreams(): Promise<StreamSummary[]> {
+  const { active } = await listStreamBuckets();
+  return active;
+}
+
+export async function listDeletedStreams(): Promise<StreamSummary[]> {
+  const { deleted } = await listStreamBuckets();
+  return deleted;
+}
+
+export async function softDeleteStream(streamId: string) {
+  const stream = await getStream(streamId);
+  if (!stream || isTrashed(stream)) return stream;
+  const now = Date.now();
+  const wasLive = stream.status === "live";
+  await updateDoc(streamRef(streamId), {
+    deletedAt: now,
+    ...(wasLive ? { status: "ended", end: stream.end ?? now } : {}),
+    updatedAt: serverTimestamp(),
+  });
+  if (wasLive) {
+    await setDoc(
+      metaDoc(),
+      { currentStreamId: null, updatedAt: serverTimestamp() },
+      { merge: true },
+    );
+    await publishOverlay(null);
+  }
+  return getStream(streamId);
+}
+
+export async function restoreStream(streamId: string) {
+  const stream = await getStream(streamId);
+  if (!stream || !isTrashed(stream)) return stream;
+  const deletedAt = stream.deletedAt as number;
+  if (deletedAt < Date.now() - STREAM_TRASH_MS) {
+    await deleteDoc(streamRef(streamId));
+    return null;
+  }
+  await updateDoc(streamRef(streamId), {
+    deletedAt: deleteField(),
+    updatedAt: serverTimestamp(),
+  });
+  return getStream(streamId);
 }
 
 export async function getStream(streamId: string) {
@@ -244,6 +336,7 @@ export async function startStream(name: string) {
     end: null,
     feePct: prev?.feePct ?? 6,
     status: "live",
+    deletedAt: null,
     rounds: [
       {
         id: roundId,

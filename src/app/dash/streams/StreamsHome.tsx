@@ -7,9 +7,12 @@ import { DashAuthGate, useDashAuth } from "@/dash/auth";
 import { money } from "@/dash/streamCalc";
 import {
   formatStreamWhen,
-  listStreams,
+  listStreamBuckets,
   overlayUrl,
+  restoreStream,
+  softDeleteStream,
   startStream,
+  trashDaysLeft,
   watchTikTokStatus,
   type StreamSummary,
   type TikTokUiStatus,
@@ -20,9 +23,11 @@ function Streams() {
   const router = useRouter();
   const search = useSearchParams();
   const [streams, setStreams] = useState<StreamSummary[]>([]);
+  const [deleted, setDeleted] = useState<StreamSummary[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
   const [nameDraft, setNameDraft] = useState("");
   const [copied, setCopied] = useState(false);
   const [tiktok, setTiktok] = useState<TikTokUiStatus | null>(null);
@@ -33,7 +38,9 @@ function Streams() {
     setLoading(true);
     setError(null);
     try {
-      setStreams(await listStreams());
+      const buckets = await listStreamBuckets();
+      setStreams(buckets.active);
+      setDeleted(buckets.deleted);
     } catch (caught) {
       const code =
         typeof caught === "object" && caught && "code" in caught
@@ -84,6 +91,38 @@ function Streams() {
     } catch {
       setError("Couldn't start the stream.");
       setBusy(false);
+    }
+  };
+
+  const onDelete = async (stream: StreamSummary) => {
+    if (deletingId) return;
+    const ok = window.confirm(
+      `Delete “${stream.name}”? It’ll sit in Recently deleted for 7 days.`,
+    );
+    if (!ok) return;
+    setDeletingId(stream.id);
+    setError(null);
+    try {
+      await softDeleteStream(stream.id);
+      await refresh();
+    } catch {
+      setError("Couldn't delete that stream.");
+    } finally {
+      setDeletingId(null);
+    }
+  };
+
+  const onRestore = async (stream: StreamSummary) => {
+    if (deletingId) return;
+    setDeletingId(stream.id);
+    setError(null);
+    try {
+      await restoreStream(stream.id);
+      await refresh();
+    } catch {
+      setError("Couldn't restore that stream.");
+    } finally {
+      setDeletingId(null);
     }
   };
 
@@ -185,6 +224,14 @@ function Streams() {
               >
                 {copied ? "Copied" : "Copy OBS overlay URL"}
               </button>
+              <button
+                type="button"
+                disabled={deletingId === live.id}
+                onClick={() => void onDelete(live)}
+                className="mt-2 w-full rounded-2xl py-2.5 text-sm font-medium text-red-600 disabled:opacity-50"
+              >
+                {deletingId === live.id ? "Deleting…" : "Delete stream"}
+              </button>
             </>
           ) : (
             <>
@@ -225,10 +272,13 @@ function Streams() {
           ) : (
             <ul className="mt-3 divide-y divide-zinc-200 overflow-hidden rounded-2xl border border-zinc-200 bg-white">
               {streams.map((stream) => (
-                <li key={stream.id}>
+                <li
+                  key={stream.id}
+                  className="flex items-center gap-1 px-2 py-1.5"
+                >
                   <Link
                     href={`/dash/streams/${stream.id}`}
-                    className="flex items-center justify-between gap-3 px-4 py-3"
+                    className="flex min-w-0 flex-1 items-center justify-between gap-3 px-2 py-2"
                   >
                     <div className="min-w-0">
                       <p className="truncate font-medium">{stream.name}</p>
@@ -247,11 +297,56 @@ function Streams() {
                       {stream.status}
                     </span>
                   </Link>
+                  <button
+                    type="button"
+                    disabled={deletingId === stream.id}
+                    onClick={() => void onDelete(stream)}
+                    className="shrink-0 rounded-lg px-2.5 py-2 text-xs font-medium text-red-600 disabled:opacity-50"
+                  >
+                    Delete
+                  </button>
                 </li>
               ))}
             </ul>
           )}
         </section>
+
+        {deleted.length > 0 && (
+          <section className="mt-8">
+            <h2 className="text-sm font-medium text-zinc-500">
+              Recently deleted
+            </h2>
+            <p className="mt-1 text-xs text-zinc-400">
+              Gone for good after 7 days.
+            </p>
+            <ul className="mt-3 divide-y divide-zinc-200 overflow-hidden rounded-2xl border border-dashed border-zinc-300 bg-zinc-50">
+              {deleted.map((stream) => (
+                <li
+                  key={stream.id}
+                  className="flex items-center gap-2 px-4 py-3"
+                >
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate font-medium text-zinc-700">
+                      {stream.name}
+                    </p>
+                    <p className="mt-0.5 text-xs text-zinc-400">
+                      {trashDaysLeft(stream.deletedAt || 0)}d left ·{" "}
+                      {money(stream.totals.net)}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={deletingId === stream.id}
+                    onClick={() => void onRestore(stream)}
+                    className="shrink-0 rounded-lg px-3 py-2 text-xs font-medium text-zinc-800 disabled:opacity-50"
+                  >
+                    {deletingId === stream.id ? "…" : "Restore"}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
       </div>
     </main>
   );

@@ -138,6 +138,7 @@ export function parseStream(
     feePct:
       typeof data.feePct === "number" ? data.feePct : Number(data.feePct) || 6,
     status,
+    deletedAt: data.deletedAt == null ? null : asMillis(data.deletedAt),
     rounds,
     orders,
     manual,

@@ -102,10 +102,11 @@ export async function writePollStatus(
 export async function findLiveStream(): Promise<BreakStream | null> {
   const snap = await streamsCol().where("status", "==", "live").limit(5).get();
   if (snap.empty) return null;
-  const streams: BreakStream[] = snap.docs.map(
-    (docSnap: QueryDocumentSnapshot) =>
+  const streams: BreakStream[] = snap.docs
+    .map((docSnap: QueryDocumentSnapshot) =>
       parseStream(docSnap.id, docSnap.data() as Record<string, unknown>),
-  );
+    )
+    .filter((stream: BreakStream) => !stream.deletedAt);
   streams.sort((a, b) => b.start - a.start);
   return streams[0] || null;
 }

@@ -93,6 +93,7 @@ export function summarizeStream(stream: BreakStream): StreamSummary {
     end: stream.end,
     feePct: stream.feePct,
     status: stream.status,
+    deletedAt: stream.deletedAt,
     totals,
     rounds,
   };
