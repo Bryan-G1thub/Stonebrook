@@ -2,15 +2,36 @@ import { cert, getApps, initializeApp, type App } from "firebase-admin/app";
 import { getAuth } from "firebase-admin/auth";
 import { getFirestore, type Firestore } from "firebase-admin/firestore";
 
-function readServiceAccount() {
-  const json = process.env.FIREBASE_ADMIN_JSON;
+type ServiceAccountFields = {
+  project_id: string;
+  client_email: string;
+  private_key: string;
+};
+
+function readServiceAccount(): ServiceAccountFields | null {
+  const json = process.env.FIREBASE_ADMIN_JSON?.trim();
   if (json) {
-    return JSON.parse(json) as {
-      project_id: string;
-      client_email: string;
-      private_key: string;
-    };
+    try {
+      let parsed: unknown = JSON.parse(json);
+      // Accidental double-encoding in Vercel
+      if (typeof parsed === "string") parsed = JSON.parse(parsed);
+      const obj = parsed as Record<string, unknown>;
+      const projectId = String(obj.project_id || "");
+      const clientEmail = String(obj.client_email || "");
+      let privateKey = String(obj.private_key || "");
+      privateKey = privateKey.replace(/\\n/g, "\n");
+      if (projectId && clientEmail && privateKey) {
+        return {
+          project_id: projectId,
+          client_email: clientEmail,
+          private_key: privateKey,
+        };
+      }
+    } catch {
+      return null;
+    }
   }
+
   const projectId = process.env.FIREBASE_ADMIN_PROJECT_ID;
   const clientEmail = process.env.FIREBASE_ADMIN_CLIENT_EMAIL;
   const privateKey = process.env.FIREBASE_ADMIN_PRIVATE_KEY?.replace(
@@ -37,7 +58,7 @@ function adminApp(): App {
   const account = readServiceAccount();
   if (!account) {
     throw new Error(
-      "Firebase Admin is not configured. Set FIREBASE_ADMIN_JSON or FIREBASE_ADMIN_PROJECT_ID / CLIENT_EMAIL / PRIVATE_KEY.",
+      "Firebase Admin is not configured. Check FIREBASE_ADMIN_JSON (must be valid JSON).",
     );
   }
   return initializeApp({

@@ -1,8 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
+import { Suspense, useCallback, useEffect, useState } from "react";
 import { DashAuthGate, useDashAuth } from "@/dash/auth";
 import { money } from "@/dash/streamCalc";
 import {
@@ -18,6 +18,7 @@ import {
 function Streams() {
   const { user, signOutUser } = useDashAuth();
   const router = useRouter();
+  const search = useSearchParams();
   const [streams, setStreams] = useState<StreamSummary[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -25,6 +26,7 @@ function Streams() {
   const [nameDraft, setNameDraft] = useState("");
   const [copied, setCopied] = useState(false);
   const [tiktok, setTiktok] = useState<TikTokUiStatus | null>(null);
+  const [connectNote, setConnectNote] = useState<string | null>(null);
 
   const refresh = useCallback(async () => {
     if (!user) return;
@@ -55,6 +57,19 @@ function Streams() {
     if (!user) return;
     return watchTikTokStatus(setTiktok);
   }, [user]);
+
+  useEffect(() => {
+    const status = search.get("tiktok");
+    if (status === "connected") {
+      setConnectNote("TikTok connected.");
+      router.replace("/dash/streams");
+      return;
+    }
+    if (status === "error") {
+      setError(search.get("msg") || "TikTok connect failed.");
+      router.replace("/dash/streams");
+    }
+  }, [search, router]);
 
   const live = streams.find((stream) => stream.status === "live") ?? null;
 
@@ -93,6 +108,12 @@ function Streams() {
             Sign out
           </button>
         </div>
+
+        {connectNote && (
+          <p className="mt-4 rounded-xl bg-emerald-50 px-4 py-3 text-sm text-emerald-800">
+            {connectNote}
+          </p>
+        )}
 
         {error && (
           <p className="mt-4 rounded-xl bg-red-50 px-4 py-3 text-sm text-red-700">
@@ -239,7 +260,15 @@ function Streams() {
 export default function StreamsHome() {
   return (
     <DashAuthGate>
-      <Streams />
+      <Suspense
+        fallback={
+          <main className="flex min-h-dvh items-center justify-center bg-zinc-50 text-sm text-zinc-400">
+            Loading…
+          </main>
+        }
+      >
+        <Streams />
+      </Suspense>
     </DashAuthGate>
   );
 }

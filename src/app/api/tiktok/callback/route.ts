@@ -10,22 +10,30 @@ export async function GET(req: NextRequest) {
   const origin = req.nextUrl.origin;
   const fail = (msg: string) =>
     NextResponse.redirect(
-      `${origin}/dash/streams?tiktok=error&msg=${encodeURIComponent(msg)}`,
+      `${origin}/dash/streams?tiktok=error&msg=${encodeURIComponent(msg.slice(0, 180))}`,
     );
 
-  if (!tiktokConfigured()) return fail("TikTok env not configured");
-  if (!adminConfigured()) return fail("Firebase Admin not configured");
-
-  const code = req.nextUrl.searchParams.get("code");
-  const state = req.nextUrl.searchParams.get("state");
-  const cookieState = req.cookies.get("tts_oauth_state")?.value;
-
-  if (!code) return fail("Missing auth code");
-  if (!state || !cookieState || state !== cookieState) {
-    return fail("Invalid OAuth state");
-  }
-
   try {
+    if (!tiktokConfigured()) return fail("TikTok env not configured");
+    if (!adminConfigured()) {
+      return fail(
+        "Firebase Admin JSON invalid or missing. Re-paste FIREBASE_ADMIN_JSON in Vercel.",
+      );
+    }
+
+    const code =
+      req.nextUrl.searchParams.get("code") ||
+      req.nextUrl.searchParams.get("auth_code");
+    const state = req.nextUrl.searchParams.get("state");
+    const cookieState = req.cookies.get("tts_oauth_state")?.value;
+
+    if (!code) return fail("Missing auth code from TikTok");
+    if (!state || !cookieState || state !== cookieState) {
+      return fail(
+        "OAuth state mismatch. Click Connect TikTok again from the dash (don't reuse an old Install link).",
+      );
+    }
+
     const tokens = await exchangeAuthCode(code);
     await saveTikTokTokens(tokens);
     const res = NextResponse.redirect(`${origin}/dash/streams?tiktok=connected`);
@@ -33,6 +41,7 @@ export async function GET(req: NextRequest) {
     return res;
   } catch (error) {
     const message = error instanceof Error ? error.message : "Connect failed";
+    console.error("[tiktok/callback]", message);
     return fail(message);
   }
 }
