@@ -26,7 +26,7 @@ function Streams() {
     setLoading(true);
     setError(null);
     try {
-      setStreams(await listStreams(user.uid));
+      setStreams(await listStreams());
     } catch (caught) {
       const code =
         typeof caught === "object" && caught && "code" in caught
@@ -34,7 +34,7 @@ function Streams() {
           : "";
       setError(
         code === "permission-denied"
-          ? "Firestore blocked. Allow breakTrackers/{yourUid}."
+          ? "Firestore blocked. Publish rules for workspaces/*."
           : "Couldn't load streams.",
       );
     } finally {
@@ -53,7 +53,7 @@ function Streams() {
     setBusy(true);
     setError(null);
     try {
-      const stream = await startStream(user.uid, nameDraft);
+      const stream = await startStream(nameDraft);
       setNameDraft("");
       router.push(`/dash/streams/${stream.id}`);
     } catch {

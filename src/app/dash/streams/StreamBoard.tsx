@@ -33,9 +33,7 @@ export default function StreamBoard({ streamId }: { streamId: string }) {
 
   useEffect(() => {
     if (!user) return;
-    return watchStream(
-      user.uid,
-      streamId,
+    return watchStream(streamId,
       (next) => {
         setStream(next);
         setError(null);
@@ -44,7 +42,7 @@ export default function StreamBoard({ streamId }: { streamId: string }) {
         const code = "code" in err ? String(err.code) : "";
         setError(
           code === "permission-denied"
-            ? "Firestore blocked. Allow breakTrackers/{yourUid}."
+            ? "Firestore blocked. Publish rules for workspaces/*."
             : "Couldn't load stream.",
         );
       },
@@ -67,17 +65,17 @@ export default function StreamBoard({ streamId }: { streamId: string }) {
       if (tag === "INPUT" || tag === "SELECT" || tag === "TEXTAREA") return;
       if (event.key === "n" || event.key === "N") {
         event.preventDefault();
-        void newRound(user.uid, stream.id).then(() => setViewRoundId(null));
+        void newRound(stream.id).then(() => setViewRoundId(null));
       }
       if (event.key === "+" || event.key === "=") {
         event.preventDefault();
-        void updateRound(user.uid, stream.id, activeRound.id, {
+        void updateRound(stream.id, activeRound.id, {
           packs: activeRound.packs + 1,
         });
       }
       if (event.key === "-") {
         event.preventDefault();
-        void updateRound(user.uid, stream.id, activeRound.id, {
+        void updateRound(stream.id, activeRound.id, {
           packs: Math.max(0, activeRound.packs - 1),
         });
       }
@@ -95,7 +93,6 @@ export default function StreamBoard({ streamId }: { streamId: string }) {
   }
 
   const live = stream.status === "live";
-  const uid = user!.uid;
 
   return (
     <main className="min-h-dvh bg-zinc-50 text-zinc-900">
@@ -123,7 +120,7 @@ export default function StreamBoard({ streamId }: { streamId: string }) {
                 onClick={async () => {
                   setBusy(true);
                   try {
-                    await endStream(uid, stream.id);
+                    await endStream(stream.id);
                   } finally {
                     setBusy(false);
                   }
@@ -182,7 +179,7 @@ export default function StreamBoard({ streamId }: { streamId: string }) {
                 defaultValue={summary.feePct}
                 key={`fee-${summary.feePct}`}
                 onBlur={(event) =>
-                  void updateFee(uid, stream.id, Number(event.target.value))
+                  void updateFee(stream.id, Number(event.target.value))
                 }
                 className="mt-1 block w-20 rounded-xl border border-zinc-300 bg-white px-3 py-2 text-base outline-none focus:border-zinc-900 disabled:bg-zinc-100"
               />
@@ -233,7 +230,7 @@ export default function StreamBoard({ streamId }: { streamId: string }) {
                     type="button"
                     disabled={!live}
                     onClick={() =>
-                      void updateRound(uid, stream.id, activeRound.id, {
+                      void updateRound(stream.id, activeRound.id, {
                         packs: Math.max(0, activeRound.packs - 1),
                       })
                     }
@@ -248,7 +245,7 @@ export default function StreamBoard({ streamId }: { streamId: string }) {
                     defaultValue={activeRound.packs}
                     key={`packs-${activeRound.id}-${activeRound.packs}`}
                     onBlur={(event) =>
-                      void updateRound(uid, stream.id, activeRound.id, {
+                      void updateRound(stream.id, activeRound.id, {
                         packs: Number(event.target.value),
                       })
                     }
@@ -258,7 +255,7 @@ export default function StreamBoard({ streamId }: { streamId: string }) {
                     type="button"
                     disabled={!live}
                     onClick={() =>
-                      void updateRound(uid, stream.id, activeRound.id, {
+                      void updateRound(stream.id, activeRound.id, {
                         packs: activeRound.packs + 1,
                       })
                     }
@@ -277,7 +274,7 @@ export default function StreamBoard({ streamId }: { streamId: string }) {
                   defaultValue={activeRound.ppp || ""}
                   key={`ppp-${activeRound.id}-${activeRound.ppp}`}
                   onBlur={(event) =>
-                    void updateRound(uid, stream.id, activeRound.id, {
+                    void updateRound(stream.id, activeRound.id, {
                       ppp: Number(event.target.value),
                     })
                   }
@@ -289,7 +286,7 @@ export default function StreamBoard({ streamId }: { streamId: string }) {
                   type="button"
                   onClick={() => {
                     setViewRoundId(null);
-                    void newRound(uid, stream.id);
+                    void newRound(stream.id);
                   }}
                   className="ml-auto rounded-2xl bg-zinc-900 px-4 py-3 text-sm font-medium text-white"
                 >
@@ -318,9 +315,7 @@ export default function StreamBoard({ streamId }: { streamId: string }) {
                     defaultValue={line.amount || ""}
                     key={`${line.id}-${line.amount}`}
                     onBlur={(event) =>
-                      void updateCostAmount(
-                        uid,
-                        stream.id,
+                      void updateCostAmount(stream.id,
                         activeRound.id,
                         line.id,
                         Number(event.target.value),
@@ -333,7 +328,7 @@ export default function StreamBoard({ streamId }: { streamId: string }) {
                     <button
                       type="button"
                       onClick={() =>
-                        void deleteCost(uid, stream.id, activeRound.id, line.id)
+                        void deleteCost(stream.id, activeRound.id, line.id)
                       }
                       className="px-2 text-sm text-zinc-400"
                     >
@@ -360,9 +355,7 @@ export default function StreamBoard({ streamId }: { streamId: string }) {
                   <button
                     type="button"
                     onClick={() => {
-                      void addCost(
-                        uid,
-                        stream.id,
+                      void addCost(stream.id,
                         activeRound.id,
                         costName,
                         Number(costAmount),
@@ -386,7 +379,7 @@ export default function StreamBoard({ streamId }: { streamId: string }) {
               <ul className="mt-2 max-h-72 space-y-2 overflow-auto">
                 {activeRound.orders.length === 0 ? (
                   <li className="py-3 text-sm text-zinc-400">
-                    No orders yet. Add manual or wire TikTok next.
+                    No orders yet. Add a manual sale.
                   </li>
                 ) : (
                   [...activeRound.orders].reverse().map((order) => (
@@ -418,9 +411,7 @@ export default function StreamBoard({ streamId }: { streamId: string }) {
                         value={order.roundId}
                         disabled={!live}
                         onChange={(event) =>
-                          void moveOrder(
-                            uid,
-                            stream.id,
+                          void moveOrder(stream.id,
                             order.id,
                             event.target.value,
                           )
@@ -438,7 +429,7 @@ export default function StreamBoard({ streamId }: { streamId: string }) {
                           <button
                             type="button"
                             onClick={() =>
-                              void toggleManualSale(uid, stream.id, order.id)
+                              void toggleManualSale(stream.id, order.id)
                             }
                             className="text-xs text-zinc-500"
                           >
@@ -447,7 +438,7 @@ export default function StreamBoard({ streamId }: { streamId: string }) {
                           <button
                             type="button"
                             onClick={() =>
-                              void deleteManualSale(uid, stream.id, order.id)
+                              void deleteManualSale(stream.id, order.id)
                             }
                             className="text-xs text-zinc-400"
                           >
@@ -478,9 +469,7 @@ export default function StreamBoard({ streamId }: { streamId: string }) {
                   <button
                     type="button"
                     onClick={() => {
-                      void addManualSale(
-                        uid,
-                        stream.id,
+                      void addManualSale(stream.id,
                         manualBuyer,
                         Number(manualAmount),
                         activeRound.id,

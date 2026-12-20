@@ -47,7 +47,9 @@ function Home() {
               Live
             </p>
             <h2 className="mt-1 text-xl font-semibold tracking-tight">Streams</h2>
-            <p className="mt-2 text-sm text-zinc-500">Breaks. Rounds. P/L.</p>
+            <p className="mt-2 text-sm text-zinc-500">
+              Breaks. Rounds. P/L. Shared with the team.
+            </p>
           </Link>
         </div>
       </div>

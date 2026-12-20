@@ -22,6 +22,7 @@ import {
   type StreamOrder,
   type StreamSummary,
 } from "./streamTypes";
+import { turboWorkspaceId } from "./workspace";
 
 export type { BreakStream, StreamSummary } from "./streamTypes";
 
@@ -29,16 +30,20 @@ function uid() {
   return `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
 }
 
-function streamsCol(ownerUid: string) {
-  return collection(inventoryDb(), "breakTrackers", ownerUid, "streams");
+function workspaceId() {
+  return turboWorkspaceId();
 }
 
-function streamDoc(ownerUid: string, streamId: string) {
-  return doc(streamsCol(ownerUid), streamId);
+function streamsCol() {
+  return collection(inventoryDb(), "workspaces", workspaceId(), "streams");
 }
 
-function metaDoc(ownerUid: string) {
-  return doc(inventoryDb(), "breakTrackers", ownerUid);
+function streamRef(streamId: string) {
+  return doc(streamsCol(), streamId);
+}
+
+function metaDoc() {
+  return doc(inventoryDb(), "workspaces", workspaceId());
 }
 
 function asMillis(value: unknown) {
@@ -177,27 +182,26 @@ export function formatStreamWhen(start: number, end: number | null) {
   return `${startLabel} → ${new Date(end).toLocaleString()}`;
 }
 
-export async function listStreams(ownerUid: string): Promise<StreamSummary[]> {
-  const snap = await getDocs(query(streamsCol(ownerUid), orderBy("start", "desc")));
+export async function listStreams(): Promise<StreamSummary[]> {
+  const snap = await getDocs(query(streamsCol(), orderBy("start", "desc")));
   return snap.docs.map((item) =>
     summarizeStream(ensureRoundOne(parseStream(item.id, item.data()))),
   );
 }
 
-export async function getStream(ownerUid: string, streamId: string) {
-  const snap = await getDoc(streamDoc(ownerUid, streamId));
+export async function getStream(streamId: string) {
+  const snap = await getDoc(streamRef(streamId));
   if (!snap.exists()) return null;
   return ensureRoundOne(parseStream(snap.id, snap.data()));
 }
 
 export function watchStream(
-  ownerUid: string,
   streamId: string,
   onData: (stream: BreakStream | null) => void,
   onError?: (error: Error) => void,
 ): Unsubscribe {
   return onSnapshot(
-    streamDoc(ownerUid, streamId),
+    streamRef(streamId),
     async (snap) => {
       if (!snap.exists()) {
         onData(null);
@@ -206,7 +210,7 @@ export function watchStream(
       let stream = parseStream(snap.id, snap.data());
       if (stream.rounds.length === 0) {
         stream = ensureRoundOne(stream);
-        await updateDoc(streamDoc(ownerUid, streamId), {
+        await updateDoc(streamRef(streamId), {
           rounds: stream.rounds,
         }).catch(() => {});
       }
@@ -216,9 +220,9 @@ export function watchStream(
   );
 }
 
-async function writeStream(ownerUid: string, stream: BreakStream) {
+async function writeStream(stream: BreakStream) {
   await setDoc(
-    streamDoc(ownerUid, stream.id),
+    streamRef(stream.id),
     {
       name: stream.name,
       start: stream.start,
@@ -234,10 +238,10 @@ async function writeStream(ownerUid: string, stream: BreakStream) {
   );
 }
 
-export async function startStream(ownerUid: string, name: string) {
-  const existing = await listStreams(ownerUid);
+export async function startStream(name: string) {
+  const existing = await listStreams();
   const live = existing.find((stream) => stream.status === "live");
-  if (live) await endStream(ownerUid, live.id);
+  if (live) await endStream(live.id);
 
   const prev = existing[0];
   const start = Date.now();
@@ -263,36 +267,36 @@ export async function startStream(ownerUid: string, name: string) {
     manual: [],
   };
 
-  await setDoc(streamDoc(ownerUid, stream.id), {
+  await setDoc(streamRef(stream.id), {
     ...stream,
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
   });
   await setDoc(
-    metaDoc(ownerUid),
+    metaDoc(),
     { currentStreamId: stream.id, updatedAt: serverTimestamp() },
     { merge: true },
   );
   return stream;
 }
 
-export async function endStream(ownerUid: string, streamId: string) {
+export async function endStream(streamId: string) {
   const end = Date.now();
-  await updateDoc(streamDoc(ownerUid, streamId), {
+  await updateDoc(streamRef(streamId), {
     end,
     status: "ended",
     updatedAt: serverTimestamp(),
   });
   await setDoc(
-    metaDoc(ownerUid),
+    metaDoc(),
     { currentStreamId: null, updatedAt: serverTimestamp() },
     { merge: true },
   );
   return end;
 }
 
-export async function newRound(ownerUid: string, streamId: string) {
-  const stream = await getStream(ownerUid, streamId);
+export async function newRound(streamId: string) {
+  const stream = await getStream(streamId);
   if (!stream || stream.status === "ended") return null;
   const last = stream.rounds[stream.rounds.length - 1];
   stream.rounds.push({
@@ -303,17 +307,16 @@ export async function newRound(ownerUid: string, streamId: string) {
     ppp: last?.ppp ?? 0,
     costs: copyCosts(last?.costs),
   });
-  await writeStream(ownerUid, stream);
+  await writeStream(stream);
   return stream;
 }
 
 export async function updateRound(
-  ownerUid: string,
   streamId: string,
   roundId: string,
   patch: Partial<Pick<Round, "packs" | "ppp">>,
 ) {
-  const stream = await getStream(ownerUid, streamId);
+  const stream = await getStream(streamId);
   if (!stream) return null;
   stream.rounds = stream.rounds.map((round) =>
     round.id === roundId
@@ -330,25 +333,24 @@ export async function updateRound(
         }
       : round,
   );
-  await writeStream(ownerUid, stream);
+  await writeStream(stream);
   return stream;
 }
 
-export async function updateFee(ownerUid: string, streamId: string, feePct: number) {
-  await updateDoc(streamDoc(ownerUid, streamId), {
+export async function updateFee(streamId: string, feePct: number) {
+  await updateDoc(streamRef(streamId), {
     feePct: Math.max(0, Number(feePct) || 0),
     updatedAt: serverTimestamp(),
   });
 }
 
 export async function updateCostAmount(
-  ownerUid: string,
   streamId: string,
   roundId: string,
   costId: string,
   amount: number,
 ) {
-  const stream = await getStream(ownerUid, streamId);
+  const stream = await getStream(streamId);
   if (!stream) return null;
   stream.rounds = stream.rounds.map((round) => {
     if (round.id !== roundId) return round;
@@ -361,18 +363,17 @@ export async function updateCostAmount(
       ),
     };
   });
-  await writeStream(ownerUid, stream);
+  await writeStream(stream);
   return stream;
 }
 
 export async function addCost(
-  ownerUid: string,
   streamId: string,
   roundId: string,
   name: string,
   amount: number,
 ) {
-  const stream = await getStream(ownerUid, streamId);
+  const stream = await getStream(streamId);
   if (!stream) return null;
   const trimmed = name.trim();
   if (!trimmed) return stream;
@@ -391,17 +392,16 @@ export async function addCost(
       ],
     };
   });
-  await writeStream(ownerUid, stream);
+  await writeStream(stream);
   return stream;
 }
 
 export async function deleteCost(
-  ownerUid: string,
   streamId: string,
   roundId: string,
   costId: string,
 ) {
-  const stream = await getStream(ownerUid, streamId);
+  const stream = await getStream(streamId);
   if (!stream) return null;
   stream.rounds = stream.rounds.map((round) => {
     if (round.id !== roundId) return round;
@@ -410,18 +410,17 @@ export async function deleteCost(
       costs: round.costs.filter((line) => line.id !== costId || line.preset),
     };
   });
-  await writeStream(ownerUid, stream);
+  await writeStream(stream);
   return stream;
 }
 
 export async function addManualSale(
-  ownerUid: string,
   streamId: string,
   buyer: string,
   amount: number,
   roundId?: string,
 ) {
-  const stream = await getStream(ownerUid, streamId);
+  const stream = await getStream(streamId);
   if (!stream || stream.status === "ended") return null;
   const last = stream.rounds[stream.rounds.length - 1];
   const targetRound = roundId || last?.id;
@@ -435,16 +434,12 @@ export async function addManualSale(
     roundId: targetRound,
     manual: true,
   });
-  await writeStream(ownerUid, stream);
+  await writeStream(stream);
   return stream;
 }
 
-export async function toggleManualSale(
-  ownerUid: string,
-  streamId: string,
-  orderId: string,
-) {
-  const stream = await getStream(ownerUid, streamId);
+export async function toggleManualSale(streamId: string, orderId: string) {
+  const stream = await getStream(streamId);
   if (!stream) return null;
   stream.manual = stream.manual.map((order) =>
     order.id === orderId
@@ -454,29 +449,24 @@ export async function toggleManualSale(
         }
       : order,
   );
-  await writeStream(ownerUid, stream);
+  await writeStream(stream);
   return stream;
 }
 
-export async function deleteManualSale(
-  ownerUid: string,
-  streamId: string,
-  orderId: string,
-) {
-  const stream = await getStream(ownerUid, streamId);
+export async function deleteManualSale(streamId: string, orderId: string) {
+  const stream = await getStream(streamId);
   if (!stream) return null;
   stream.manual = stream.manual.filter((order) => order.id !== orderId);
-  await writeStream(ownerUid, stream);
+  await writeStream(stream);
   return stream;
 }
 
 export async function moveOrder(
-  ownerUid: string,
   streamId: string,
   orderId: string,
   roundId: string,
 ) {
-  const stream = await getStream(ownerUid, streamId);
+  const stream = await getStream(streamId);
   if (!stream) return null;
   if (stream.orders[orderId]) {
     stream.orders[orderId] = { ...stream.orders[orderId], roundId };
@@ -485,6 +475,6 @@ export async function moveOrder(
       order.id === orderId ? { ...order, roundId } : order,
     );
   }
-  await writeStream(ownerUid, stream);
+  await writeStream(stream);
   return stream;
 }
