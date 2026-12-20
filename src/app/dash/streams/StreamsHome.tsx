@@ -1,19 +1,21 @@
 "use client";
 
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 import { DashAuthGate, useDashAuth } from "@/dash/auth";
+import { money } from "@/dash/streamCalc";
 import {
-  endStream,
   formatStreamWhen,
   listStreams,
   startStream,
-  type BreakStream,
+  type StreamSummary,
 } from "@/dash/streams";
 
 function Streams() {
   const { user, signOutUser } = useDashAuth();
-  const [streams, setStreams] = useState<BreakStream[]>([]);
+  const router = useRouter();
+  const [streams, setStreams] = useState<StreamSummary[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -30,9 +32,9 @@ function Streams() {
         typeof caught === "object" && caught && "code" in caught
           ? String(caught.code)
           : "";
-          setError(
+      setError(
         code === "permission-denied"
-          ? "Firestore blocked. Allow breakTrackers/{yourUid} for signed-in users."
+          ? "Firestore blocked. Allow breakTrackers/{yourUid}."
           : "Couldn't load streams.",
       );
     } finally {
@@ -51,26 +53,11 @@ function Streams() {
     setBusy(true);
     setError(null);
     try {
-      await startStream(user.uid, nameDraft);
+      const stream = await startStream(user.uid, nameDraft);
       setNameDraft("");
-      await refresh();
+      router.push(`/dash/streams/${stream.id}`);
     } catch {
       setError("Couldn't start the stream.");
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const onEnd = async () => {
-    if (!user || !live || busy) return;
-    setBusy(true);
-    setError(null);
-    try {
-      await endStream(user.uid, live.id);
-      await refresh();
-    } catch {
-      setError("Couldn't end the stream.");
-    } finally {
       setBusy(false);
     }
   };
@@ -109,18 +96,18 @@ function Streams() {
               <p className="text-xs font-medium tracking-[0.14em] text-emerald-600 uppercase">
                 Live
               </p>
-              <h2 className="mt-1 text-xl font-semibold tracking-tight">{live.name}</h2>
+              <h2 className="mt-1 text-xl font-semibold tracking-tight">
+                {live.name}
+              </h2>
               <p className="mt-2 text-sm text-zinc-500">
-                {formatStreamWhen(live.start, live.end)}
+                {money(live.totals.net)} net
               </p>
-              <button
-                type="button"
-                disabled={busy}
-                onClick={() => void onEnd()}
-                className="mt-5 w-full rounded-2xl bg-zinc-900 py-3.5 text-base font-medium text-white disabled:bg-zinc-300"
+              <Link
+                href={`/dash/streams/${live.id}`}
+                className="mt-5 flex w-full items-center justify-center rounded-2xl bg-zinc-900 py-3.5 text-base font-medium text-white"
               >
-                {busy ? "Ending…" : "End stream"}
-              </button>
+                Open board
+              </Link>
             </>
           ) : (
             <>
@@ -161,12 +148,16 @@ function Streams() {
           ) : (
             <ul className="mt-3 divide-y divide-zinc-200 overflow-hidden rounded-2xl border border-zinc-200 bg-white">
               {streams.map((stream) => (
-                <li key={stream.id} className="px-4 py-3">
-                  <div className="flex items-center justify-between gap-3">
+                <li key={stream.id}>
+                  <Link
+                    href={`/dash/streams/${stream.id}`}
+                    className="flex items-center justify-between gap-3 px-4 py-3"
+                  >
                     <div className="min-w-0">
                       <p className="truncate font-medium">{stream.name}</p>
                       <p className="mt-0.5 text-xs text-zinc-400">
-                        {formatStreamWhen(stream.start, stream.end)}
+                        {formatStreamWhen(stream.start, stream.end)} ·{" "}
+                        {money(stream.totals.net)}
                       </p>
                     </div>
                     <span
@@ -178,7 +169,7 @@ function Streams() {
                     >
                       {stream.status}
                     </span>
-                  </div>
+                  </Link>
                 </li>
               ))}
             </ul>

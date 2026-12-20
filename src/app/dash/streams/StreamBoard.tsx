@@ -1,0 +1,556 @@
+"use client";
+
+import Link from "next/link";
+import { useEffect, useMemo, useState } from "react";
+import { useDashAuth } from "@/dash/auth";
+import { money, summarizeStream } from "@/dash/streamCalc";
+import {
+  addCost,
+  addManualSale,
+  deleteCost,
+  deleteManualSale,
+  endStream,
+  moveOrder,
+  newRound,
+  toggleManualSale,
+  updateCostAmount,
+  updateFee,
+  updateRound,
+  watchStream,
+} from "@/dash/streams";
+import type { BreakStream } from "@/dash/streamTypes";
+
+export default function StreamBoard({ streamId }: { streamId: string }) {
+  const { user, signOutUser } = useDashAuth();
+  const [stream, setStream] = useState<BreakStream | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [viewRoundId, setViewRoundId] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [manualBuyer, setManualBuyer] = useState("");
+  const [manualAmount, setManualAmount] = useState("");
+  const [costName, setCostName] = useState("");
+  const [costAmount, setCostAmount] = useState("");
+
+  useEffect(() => {
+    if (!user) return;
+    return watchStream(
+      user.uid,
+      streamId,
+      (next) => {
+        setStream(next);
+        setError(null);
+      },
+      (err) => {
+        const code = "code" in err ? String(err.code) : "";
+        setError(
+          code === "permission-denied"
+            ? "Firestore blocked. Allow breakTrackers/{yourUid}."
+            : "Couldn't load stream.",
+        );
+      },
+    );
+  }, [user, streamId]);
+
+  const summary = useMemo(
+    () => (stream ? summarizeStream(stream) : null),
+    [stream],
+  );
+
+  const lastRound = summary?.rounds[summary.rounds.length - 1] ?? null;
+  const activeRound =
+    summary?.rounds.find((round) => round.id === viewRoundId) || lastRound;
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (!user || !stream || stream.status === "ended" || !activeRound) return;
+      const tag = (event.target as HTMLElement | null)?.tagName;
+      if (tag === "INPUT" || tag === "SELECT" || tag === "TEXTAREA") return;
+      if (event.key === "n" || event.key === "N") {
+        event.preventDefault();
+        void newRound(user.uid, stream.id).then(() => setViewRoundId(null));
+      }
+      if (event.key === "+" || event.key === "=") {
+        event.preventDefault();
+        void updateRound(user.uid, stream.id, activeRound.id, {
+          packs: activeRound.packs + 1,
+        });
+      }
+      if (event.key === "-") {
+        event.preventDefault();
+        void updateRound(user.uid, stream.id, activeRound.id, {
+          packs: Math.max(0, activeRound.packs - 1),
+        });
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [user, stream, activeRound]);
+
+  if (!stream || !summary || !activeRound || !lastRound) {
+    return (
+      <main className="flex min-h-dvh items-center justify-center bg-zinc-50 text-sm text-zinc-400">
+        {error || "Loading…"}
+      </main>
+    );
+  }
+
+  const live = stream.status === "live";
+  const uid = user!.uid;
+
+  return (
+    <main className="min-h-dvh bg-zinc-50 text-zinc-900">
+      <div className="mx-auto max-w-5xl px-4 pt-[max(1rem,env(safe-area-inset-top))] pb-[max(2rem,env(safe-area-inset-bottom))]">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <Link
+              href="/dash/streams"
+              className="text-xs font-medium tracking-[0.16em] text-zinc-400 uppercase"
+            >
+              ← Streams
+            </Link>
+            <h1 className="mt-1 text-2xl font-semibold tracking-tight sm:text-3xl">
+              {stream.name}
+            </h1>
+            <p className="mt-1 text-sm text-zinc-500">
+              {live ? "Live" : "Ended"} · fee {summary.feePct}%
+            </p>
+          </div>
+          <div className="flex items-center gap-2">
+            {live && (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={async () => {
+                  setBusy(true);
+                  try {
+                    await endStream(uid, stream.id);
+                  } finally {
+                    setBusy(false);
+                  }
+                }}
+                className="rounded-xl border border-zinc-300 bg-white px-3 py-2 text-sm"
+              >
+                End
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => void signOutUser()}
+              className="rounded-lg px-3 py-2 text-sm text-zinc-500"
+            >
+              Sign out
+            </button>
+          </div>
+        </div>
+
+        {error && (
+          <p className="mt-4 rounded-xl bg-red-50 px-4 py-3 text-sm text-red-700">
+            {error}
+          </p>
+        )}
+
+        <section className="mt-5 rounded-2xl border border-zinc-200 bg-white p-4 sm:p-5">
+          <div className="flex flex-wrap items-end justify-between gap-4">
+            <div>
+              <p className="text-xs text-zinc-400 uppercase tracking-wide">Net</p>
+              <p
+                className={`text-4xl font-semibold tabular-nums tracking-tight ${
+                  summary.totals.net >= 0 ? "text-emerald-600" : "text-red-600"
+                }`}
+              >
+                {money(summary.totals.net)}
+              </p>
+            </div>
+            <div>
+              <p className="text-xs text-zinc-400 uppercase tracking-wide">
+                {lastRound.name}
+              </p>
+              <p
+                className={`text-3xl font-semibold tabular-nums ${
+                  lastRound.net >= 0 ? "text-emerald-600" : "text-red-600"
+                }`}
+              >
+                {money(lastRound.net)}
+              </p>
+            </div>
+            <label className="text-sm text-zinc-500">
+              Fee %
+              <input
+                type="number"
+                inputMode="decimal"
+                disabled={!live}
+                defaultValue={summary.feePct}
+                key={`fee-${summary.feePct}`}
+                onBlur={(event) =>
+                  void updateFee(uid, stream.id, Number(event.target.value))
+                }
+                className="mt-1 block w-20 rounded-xl border border-zinc-300 bg-white px-3 py-2 text-base outline-none focus:border-zinc-900 disabled:bg-zinc-100"
+              />
+            </label>
+          </div>
+          <div className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-5">
+            {[
+              ["Paid", money(summary.totals.rev)],
+              ["Pending", money(summary.totals.pending)],
+              ["Pack cost", money(summary.totals.cost)],
+              ["Fees", money(summary.totals.fee)],
+              ["Failed", money(summary.totals.fail)],
+            ].map(([label, value]) => (
+              <div
+                key={label}
+                className="rounded-xl bg-zinc-50 px-3 py-2"
+              >
+                <p className="text-[11px] text-zinc-400 uppercase tracking-wide">
+                  {label}
+                </p>
+                <p className="mt-0.5 text-sm font-semibold tabular-nums">{value}</p>
+              </div>
+            ))}
+          </div>
+        </section>
+
+        <div className="mt-4 grid gap-4 lg:grid-cols-[1.3fr_1fr]">
+          <section className="rounded-2xl border border-zinc-200 bg-white p-4 sm:p-5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="text-lg font-semibold">
+                {activeRound.name}
+                {activeRound.id === lastRound.id ? " · live" : ""}
+              </h2>
+              <p
+                className={`text-2xl font-semibold tabular-nums ${
+                  activeRound.net >= 0 ? "text-emerald-600" : "text-red-600"
+                }`}
+              >
+                {money(activeRound.net)}
+              </p>
+            </div>
+
+            <div className="mt-4 flex flex-wrap items-end gap-3">
+              <div>
+                <p className="text-xs text-zinc-400 uppercase tracking-wide">Packs</p>
+                <div className="mt-1 flex items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={!live}
+                    onClick={() =>
+                      void updateRound(uid, stream.id, activeRound.id, {
+                        packs: Math.max(0, activeRound.packs - 1),
+                      })
+                    }
+                    className="h-11 w-11 rounded-xl border border-zinc-300 text-xl disabled:opacity-40"
+                  >
+                    −
+                  </button>
+                  <input
+                    type="number"
+                    inputMode="numeric"
+                    disabled={!live}
+                    defaultValue={activeRound.packs}
+                    key={`packs-${activeRound.id}-${activeRound.packs}`}
+                    onBlur={(event) =>
+                      void updateRound(uid, stream.id, activeRound.id, {
+                        packs: Number(event.target.value),
+                      })
+                    }
+                    className="w-20 rounded-xl border border-zinc-300 px-2 py-2 text-center text-xl font-semibold outline-none focus:border-zinc-900 disabled:bg-zinc-100"
+                  />
+                  <button
+                    type="button"
+                    disabled={!live}
+                    onClick={() =>
+                      void updateRound(uid, stream.id, activeRound.id, {
+                        packs: activeRound.packs + 1,
+                      })
+                    }
+                    className="h-11 w-11 rounded-xl border border-zinc-300 text-xl disabled:opacity-40"
+                  >
+                    +
+                  </button>
+                </div>
+              </div>
+              <label className="text-xs text-zinc-400 uppercase tracking-wide">
+                $ / pack
+                <input
+                  type="number"
+                  inputMode="decimal"
+                  disabled={!live}
+                  defaultValue={activeRound.ppp || ""}
+                  key={`ppp-${activeRound.id}-${activeRound.ppp}`}
+                  onBlur={(event) =>
+                    void updateRound(uid, stream.id, activeRound.id, {
+                      ppp: Number(event.target.value),
+                    })
+                  }
+                  className="mt-1 block w-28 rounded-xl border border-zinc-300 px-3 py-2 text-xl font-semibold outline-none focus:border-zinc-900 disabled:bg-zinc-100"
+                />
+              </label>
+              {live && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setViewRoundId(null);
+                    void newRound(uid, stream.id);
+                  }}
+                  className="ml-auto rounded-2xl bg-zinc-900 px-4 py-3 text-sm font-medium text-white"
+                >
+                  Next round <kbd className="ml-1 text-white/50">N</kbd>
+                </button>
+              )}
+            </div>
+
+            <p className="mt-3 text-sm text-zinc-500">
+              Cost {money(activeRound.cost)} · paid {money(activeRound.rev)} ·{" "}
+              {activeRound.n} paid
+              {activeRound.pending
+                ? ` · ${money(activeRound.pending)} pending`
+                : ""}
+              {activeRound.fail ? ` · ${money(activeRound.fail)} failed` : ""}
+            </p>
+
+            <div className="mt-4 space-y-2">
+              {activeRound.costs.map((line) => (
+                <div key={line.id} className="flex items-center gap-2">
+                  <span className="min-w-0 flex-1 truncate text-sm">{line.name}</span>
+                  <input
+                    type="number"
+                    inputMode="decimal"
+                    disabled={!live}
+                    defaultValue={line.amount || ""}
+                    key={`${line.id}-${line.amount}`}
+                    onBlur={(event) =>
+                      void updateCostAmount(
+                        uid,
+                        stream.id,
+                        activeRound.id,
+                        line.id,
+                        Number(event.target.value),
+                      )
+                    }
+                    className="w-24 rounded-lg border border-zinc-300 px-2 py-1.5 text-right text-sm outline-none focus:border-zinc-900 disabled:bg-zinc-100"
+                    placeholder="0"
+                  />
+                  {!line.preset && live && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void deleteCost(uid, stream.id, activeRound.id, line.id)
+                      }
+                      className="px-2 text-sm text-zinc-400"
+                    >
+                      ✕
+                    </button>
+                  )}
+                </div>
+              ))}
+              {live && (
+                <div className="flex gap-2 pt-1">
+                  <input
+                    value={costName}
+                    onChange={(event) => setCostName(event.target.value)}
+                    placeholder="Other cost"
+                    className="min-w-0 flex-1 rounded-lg border border-zinc-300 px-2 py-1.5 text-sm outline-none focus:border-zinc-900"
+                  />
+                  <input
+                    value={costAmount}
+                    onChange={(event) => setCostAmount(event.target.value)}
+                    placeholder="$"
+                    inputMode="decimal"
+                    className="w-20 rounded-lg border border-zinc-300 px-2 py-1.5 text-sm outline-none focus:border-zinc-900"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void addCost(
+                        uid,
+                        stream.id,
+                        activeRound.id,
+                        costName,
+                        Number(costAmount),
+                      ).then(() => {
+                        setCostName("");
+                        setCostAmount("");
+                      });
+                    }}
+                    className="rounded-lg bg-zinc-900 px-3 py-1.5 text-sm text-white"
+                  >
+                    +
+                  </button>
+                </div>
+              )}
+            </div>
+
+            <div className="mt-5 border-t border-zinc-100 pt-3">
+              <p className="text-xs font-medium tracking-wide text-zinc-400 uppercase">
+                Orders
+              </p>
+              <ul className="mt-2 max-h-72 space-y-2 overflow-auto">
+                {activeRound.orders.length === 0 ? (
+                  <li className="py-3 text-sm text-zinc-400">
+                    No orders yet. Add manual or wire TikTok next.
+                  </li>
+                ) : (
+                  [...activeRound.orders].reverse().map((order) => (
+                    <li
+                      key={order.id}
+                      className="flex flex-wrap items-center gap-2 rounded-xl bg-zinc-50 px-3 py-2 text-sm"
+                    >
+                      <span className="min-w-0 flex-1 truncate">
+                        {order.buyer}
+                        {order.manual ? (
+                          <span className="text-zinc-400"> · manual</span>
+                        ) : null}
+                      </span>
+                      <span
+                        className={`rounded-full px-2 py-0.5 text-[10px] font-medium uppercase ${
+                          order.status === "paid"
+                            ? "bg-emerald-50 text-emerald-700"
+                            : order.status === "pending"
+                              ? "bg-amber-50 text-amber-700"
+                              : "bg-red-50 text-red-600"
+                        }`}
+                      >
+                        {order.status}
+                      </span>
+                      <span className="w-16 text-right font-semibold tabular-nums">
+                        {money(order.amount)}
+                      </span>
+                      <select
+                        value={order.roundId}
+                        disabled={!live}
+                        onChange={(event) =>
+                          void moveOrder(
+                            uid,
+                            stream.id,
+                            order.id,
+                            event.target.value,
+                          )
+                        }
+                        className="rounded-lg border border-zinc-300 bg-white px-1.5 py-1 text-xs disabled:bg-zinc-100"
+                      >
+                        {summary.rounds.map((round) => (
+                          <option key={round.id} value={round.id}>
+                            {round.name}
+                          </option>
+                        ))}
+                      </select>
+                      {order.manual && live && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void toggleManualSale(uid, stream.id, order.id)
+                            }
+                            className="text-xs text-zinc-500"
+                          >
+                            {order.status === "paid" ? "Fail" : "Paid"}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void deleteManualSale(uid, stream.id, order.id)
+                            }
+                            className="text-xs text-zinc-400"
+                          >
+                            ✕
+                          </button>
+                        </>
+                      )}
+                    </li>
+                  ))
+                )}
+              </ul>
+
+              {live && (
+                <div className="mt-3 flex flex-wrap gap-2">
+                  <input
+                    value={manualBuyer}
+                    onChange={(event) => setManualBuyer(event.target.value)}
+                    placeholder="Buyer"
+                    className="min-w-[8rem] flex-1 rounded-lg border border-zinc-300 px-2 py-1.5 text-sm outline-none focus:border-zinc-900"
+                  />
+                  <input
+                    value={manualAmount}
+                    onChange={(event) => setManualAmount(event.target.value)}
+                    placeholder="$"
+                    inputMode="decimal"
+                    className="w-24 rounded-lg border border-zinc-300 px-2 py-1.5 text-sm outline-none focus:border-zinc-900"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void addManualSale(
+                        uid,
+                        stream.id,
+                        manualBuyer,
+                        Number(manualAmount),
+                        activeRound.id,
+                      ).then(() => {
+                        setManualBuyer("");
+                        setManualAmount("");
+                      });
+                    }}
+                    className="rounded-lg bg-zinc-900 px-3 py-1.5 text-sm text-white"
+                  >
+                    Add sale
+                  </button>
+                </div>
+              )}
+            </div>
+          </section>
+
+          <section className="rounded-2xl border border-zinc-200 bg-white p-4 sm:p-5">
+            <h2 className="text-lg font-semibold">Rounds</h2>
+            <ul className="mt-3 space-y-2">
+              {[...summary.rounds].reverse().map((round) => (
+                <li key={round.id}>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setViewRoundId(
+                        round.id === lastRound.id ? null : round.id,
+                      )
+                    }
+                    className={`flex w-full items-center gap-3 rounded-xl px-3 py-3 text-left ${
+                      round.id === activeRound.id
+                        ? "bg-zinc-900 text-white"
+                        : "bg-zinc-50 text-zinc-900"
+                    }`}
+                  >
+                    <div className="min-w-0 flex-1">
+                      <p className="font-medium">{round.name}</p>
+                      <p
+                        className={`text-xs ${
+                          round.id === activeRound.id
+                            ? "text-white/60"
+                            : "text-zinc-400"
+                        }`}
+                      >
+                        {round.packs} × {money(round.ppp)} · {round.n} paid
+                      </p>
+                    </div>
+                    <span
+                      className={`shrink-0 font-semibold tabular-nums ${
+                        round.id === activeRound.id
+                          ? round.net >= 0
+                            ? "text-emerald-300"
+                            : "text-red-300"
+                          : round.net >= 0
+                            ? "text-emerald-600"
+                            : "text-red-600"
+                      }`}
+                    >
+                      {money(round.net)}
+                    </span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+            <p className="mt-4 text-xs text-zinc-400">
+              Hotkeys: N next · + / − packs
+            </p>
+          </section>
+        </div>
+      </div>
+    </main>
+  );
+}
