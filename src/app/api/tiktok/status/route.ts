@@ -1,28 +1,39 @@
 import { NextResponse } from "next/server";
-import { adminConfigured } from "@/tiktok/admin";
 import { tiktokConfigured } from "@/tiktok/config";
-import { getPollStatus } from "@/tiktok/store";
 
 export const runtime = "nodejs";
 
 export async function GET() {
-  if (!tiktokConfigured() || !adminConfigured()) {
-    return NextResponse.json({
-      connected: false,
-      shopName: null,
-      lastPollAt: null,
-      lastPollOk: null,
-      lastPollMsg: !tiktokConfigured()
-        ? "TikTok env missing"
-        : "Firebase Admin missing",
-      configured: false,
-    });
-  }
   try {
+    if (!tiktokConfigured()) {
+      return NextResponse.json({
+        connected: false,
+        shopName: null,
+        lastPollAt: null,
+        lastPollOk: null,
+        lastPollMsg: "TikTok env missing",
+        configured: false,
+      });
+    }
+
+    const { adminConfigured } = await import("@/tiktok/admin");
+    if (!adminConfigured()) {
+      return NextResponse.json({
+        connected: false,
+        shopName: null,
+        lastPollAt: null,
+        lastPollOk: null,
+        lastPollMsg: "Firebase Admin missing",
+        configured: false,
+      });
+    }
+
+    const { getPollStatus } = await import("@/tiktok/store");
     const status = await getPollStatus();
     return NextResponse.json({ ...status, configured: true });
   } catch (error) {
     const message = error instanceof Error ? error.message : "status failed";
+    console.error("[tiktok/status]", message);
     return NextResponse.json(
       {
         connected: false,
@@ -30,9 +41,9 @@ export async function GET() {
         lastPollAt: null,
         lastPollOk: false,
         lastPollMsg: message,
-        configured: true,
+        configured: false,
       },
-      { status: 500 },
+      { status: 200 },
     );
   }
 }

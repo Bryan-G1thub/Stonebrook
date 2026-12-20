@@ -1,7 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
 import { exchangeAuthCode } from "@/tiktok/client";
-import { adminConfigured } from "@/tiktok/admin";
-import { saveTikTokTokens } from "@/tiktok/store";
 import { tiktokConfigured } from "@/tiktok/config";
 
 export const runtime = "nodejs";
@@ -15,6 +13,11 @@ export async function GET(req: NextRequest) {
 
   try {
     if (!tiktokConfigured()) return fail("TikTok env not configured");
+
+    // Dynamic import so a firebase-admin bundle failure becomes a redirect, not a raw 500.
+    const { adminConfigured } = await import("@/tiktok/admin");
+    const { saveTikTokTokens } = await import("@/tiktok/store");
+
     if (!adminConfigured()) {
       return fail(
         "Firebase Admin JSON invalid or missing. Re-paste FIREBASE_ADMIN_JSON in Vercel.",
