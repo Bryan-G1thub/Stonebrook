@@ -65,6 +65,33 @@ export default function StreamBoard({ streamId }: { streamId: string }) {
     return watchTikTokStatus(setTiktok);
   }, [user]);
 
+  // Hobby cron is daily only — while the board is open, poll TikTok every 15s.
+  useEffect(() => {
+    if (!user || !stream || stream.status !== "live") return;
+
+    let cancelled = false;
+    const tick = async () => {
+      try {
+        const token = await user.getIdToken();
+        await fetch("/api/tiktok/poll", {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+      } catch {
+        /* status line shows last poll result */
+      }
+    };
+
+    void tick();
+    const id = window.setInterval(() => {
+      if (!cancelled) void tick();
+    }, 15_000);
+
+    return () => {
+      cancelled = true;
+      window.clearInterval(id);
+    };
+  }, [user, stream?.status, stream?.id]);
+
   const summary = useMemo(
     () => (stream ? summarizeStream(stream) : null),
     [stream],
