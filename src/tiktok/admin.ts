@@ -1,5 +1,4 @@
 import { cert, getApps, initializeApp, type App } from "firebase-admin/app";
-import { getAuth } from "firebase-admin/auth";
 import { getFirestore, type Firestore } from "firebase-admin/firestore";
 
 type ServiceAccountFields = {
@@ -75,5 +74,7 @@ export function adminDb(): Firestore {
 }
 
 export async function verifyFirebaseIdToken(idToken: string) {
+  // Lazy-load auth so OAuth callback / status don't pull jose (ESM) via jwks-rsa.
+  const { getAuth } = await import("firebase-admin/auth");
   return getAuth(adminApp()).verifyIdToken(idToken);
 }

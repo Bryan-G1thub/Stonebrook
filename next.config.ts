@@ -5,8 +5,8 @@ const nextConfig: NextConfig = {
   images: {
     domains: ["images.unsplash.com"],
   },
-  // firebase-admin must stay external or API routes crash at import time (raw 500).
-  serverExternalPackages: ["firebase-admin"],
+  // Keep Admin SDK + its JWT deps external so Vercel doesn't smash ESM/CJS.
+  serverExternalPackages: ["firebase-admin", "jose", "@google-cloud/firestore"],
 };
 
 export default nextConfig;
