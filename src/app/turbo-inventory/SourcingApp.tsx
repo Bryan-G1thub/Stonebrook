@@ -400,9 +400,12 @@ export default function SourcingApp() {
       <div className="mx-auto max-w-lg px-4 pt-[max(1.5rem,env(safe-area-inset-top))] pb-[calc(7.5rem+env(safe-area-inset-bottom))]">
         <div className="flex items-start justify-between gap-3">
           <div>
-            <p className="text-xs font-medium tracking-[0.16em] text-zinc-400 uppercase">
-              Inventory
-            </p>
+            <a
+              href="/dash"
+              className="text-xs font-medium tracking-[0.16em] text-zinc-400 uppercase"
+            >
+              ← Dash
+            </a>
             <h1 className="mt-1 text-3xl font-semibold tracking-tight">Stock</h1>
           </div>
           <button
