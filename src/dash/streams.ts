@@ -46,6 +46,96 @@ function metaDoc() {
   return doc(inventoryDb(), "workspaces", workspaceId());
 }
 
+function liveOverlayDoc() {
+  return doc(inventoryDb(), "workspaces", workspaceId(), "public", "live");
+}
+
+export type LiveOverlay = {
+  live: boolean;
+  streamId: string | null;
+  name: string;
+  net: number;
+  roundName: string;
+  roundNet: number;
+};
+
+async function publishOverlay(stream: BreakStream | null) {
+  if (!stream || stream.status !== "live") {
+    await setDoc(liveOverlayDoc(), {
+      live: false,
+      streamId: null,
+      name: "",
+      net: 0,
+      roundName: "",
+      roundNet: 0,
+      updatedAt: serverTimestamp(),
+    });
+    return;
+  }
+  const summary = summarizeStream(stream);
+  const last = summary.rounds[summary.rounds.length - 1];
+  await setDoc(liveOverlayDoc(), {
+    live: true,
+    streamId: stream.id,
+    name: stream.name,
+    net: summary.totals.net,
+    roundName: last?.name ?? "Round",
+    roundNet: last?.net ?? 0,
+    updatedAt: serverTimestamp(),
+  });
+}
+
+export function watchLiveOverlay(
+  onData: (overlay: LiveOverlay | null) => void,
+  onError?: (error: Error) => void,
+): Unsubscribe {
+  return onSnapshot(
+    liveOverlayDoc(),
+    (snap) => {
+      if (!snap.exists()) {
+        onData({
+          live: false,
+          streamId: null,
+          name: "",
+          net: 0,
+          roundName: "",
+          roundNet: 0,
+        });
+        return;
+      }
+      const data = snap.data();
+      onData({
+        live: data.live === true,
+        streamId: typeof data.streamId === "string" ? data.streamId : null,
+        name: typeof data.name === "string" ? data.name : "",
+        net: typeof data.net === "number" ? data.net : 0,
+        roundName: typeof data.roundName === "string" ? data.roundName : "ROUND",
+        roundNet: typeof data.roundNet === "number" ? data.roundNet : 0,
+      });
+    },
+    (error) => onError?.(error),
+  );
+}
+
+export function overlayUrl(origin?: string) {
+  const base = origin || (typeof window !== "undefined" ? window.location.origin : "");
+  const key = process.env.NEXT_PUBLIC_OVERLAY_KEY;
+  const path = `${base}/overlay`;
+  return key ? `${path}?key=${encodeURIComponent(key)}` : path;
+}
+
+export function overlayKeyOk(key: string | null) {
+  const expected = process.env.NEXT_PUBLIC_OVERLAY_KEY;
+  if (!expected) return true;
+  return key === expected;
+}
+
+/** Push current live totals to the public OBS doc (e.g. after opening an old live stream). */
+export async function refreshLiveOverlay(streamId: string) {
+  const stream = await getStream(streamId);
+  await publishOverlay(stream?.status === "live" ? stream : null);
+}
+
 function asMillis(value: unknown) {
   if (typeof value === "number") return value;
   if (value && typeof value === "object" && "toMillis" in value) {
@@ -236,6 +326,7 @@ async function writeStream(stream: BreakStream) {
     },
     { merge: true },
   );
+  await publishOverlay(stream.status === "live" ? stream : null);
 }
 
 export async function startStream(name: string) {
@@ -277,6 +368,7 @@ export async function startStream(name: string) {
     { currentStreamId: stream.id, updatedAt: serverTimestamp() },
     { merge: true },
   );
+  await publishOverlay(stream);
   return stream;
 }
 
@@ -292,6 +384,7 @@ export async function endStream(streamId: string) {
     { currentStreamId: null, updatedAt: serverTimestamp() },
     { merge: true },
   );
+  await publishOverlay(null);
   return end;
 }
 

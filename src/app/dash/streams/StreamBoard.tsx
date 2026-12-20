@@ -12,6 +12,8 @@ import {
   endStream,
   moveOrder,
   newRound,
+  overlayUrl,
+  refreshLiveOverlay,
   toggleManualSale,
   updateCostAmount,
   updateFee,
@@ -30,6 +32,7 @@ export default function StreamBoard({ streamId }: { streamId: string }) {
   const [manualAmount, setManualAmount] = useState("");
   const [costName, setCostName] = useState("");
   const [costAmount, setCostAmount] = useState("");
+  const [copied, setCopied] = useState(false);
 
   useEffect(() => {
     if (!user) return;
@@ -47,6 +50,11 @@ export default function StreamBoard({ streamId }: { streamId: string }) {
         );
       },
     );
+  }, [user, streamId]);
+
+  useEffect(() => {
+    if (!user) return;
+    void refreshLiveOverlay(streamId);
   }, [user, streamId]);
 
   const summary = useMemo(
@@ -112,23 +120,36 @@ export default function StreamBoard({ streamId }: { streamId: string }) {
               {live ? "Live" : "Ended"} · fee {summary.feePct}%
             </p>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             {live && (
-              <button
-                type="button"
-                disabled={busy}
-                onClick={async () => {
-                  setBusy(true);
-                  try {
-                    await endStream(stream.id);
-                  } finally {
-                    setBusy(false);
-                  }
-                }}
-                className="rounded-xl border border-zinc-300 bg-white px-3 py-2 text-sm"
-              >
-                End
-              </button>
+              <>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    await navigator.clipboard.writeText(overlayUrl());
+                    setCopied(true);
+                    window.setTimeout(() => setCopied(false), 1500);
+                  }}
+                  className="rounded-xl border border-zinc-300 bg-white px-3 py-2 text-sm"
+                >
+                  {copied ? "Copied" : "OBS URL"}
+                </button>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={async () => {
+                    setBusy(true);
+                    try {
+                      await endStream(stream.id);
+                    } finally {
+                      setBusy(false);
+                    }
+                  }}
+                  className="rounded-xl border border-zinc-300 bg-white px-3 py-2 text-sm"
+                >
+                  End
+                </button>
+              </>
             )}
             <button
               type="button"

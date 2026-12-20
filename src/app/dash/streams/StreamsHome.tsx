@@ -8,6 +8,7 @@ import { money } from "@/dash/streamCalc";
 import {
   formatStreamWhen,
   listStreams,
+  overlayUrl,
   startStream,
   type StreamSummary,
 } from "@/dash/streams";
@@ -20,6 +21,7 @@ function Streams() {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [nameDraft, setNameDraft] = useState("");
+  const [copied, setCopied] = useState(false);
 
   const refresh = useCallback(async () => {
     if (!user) return;
@@ -108,6 +110,17 @@ function Streams() {
               >
                 Open board
               </Link>
+              <button
+                type="button"
+                onClick={async () => {
+                  await navigator.clipboard.writeText(overlayUrl());
+                  setCopied(true);
+                  window.setTimeout(() => setCopied(false), 1500);
+                }}
+                className="mt-2 w-full rounded-2xl border border-zinc-300 bg-white py-3 text-sm font-medium text-zinc-800"
+              >
+                {copied ? "Copied" : "Copy OBS overlay URL"}
+              </button>
             </>
           ) : (
             <>
