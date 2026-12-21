@@ -1,5 +1,6 @@
 import { FieldValue } from "firebase-admin/firestore";
 import { breakLabel } from "@/dash/breakNumber";
+import { SPINS_PER_BREAK } from "@/dash/orderKind";
 import { summarizeStream } from "@/dash/streamCalc";
 import { parseStream } from "@/dash/streamParse";
 import type { BreakStream } from "@/dash/streamTypes";
@@ -21,45 +22,45 @@ function newId() {
   return `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
 }
 
-export async function getLiveStreamerView() {
-  if (!adminConfigured()) throw new Error("Firebase Admin not configured");
-  const stream = await findLiveStream();
-  if (!stream) return null;
+/** Public streamer hub payload — sales only, no fees / margin / cost totals. */
+export function toStreamerView(stream: BreakStream) {
   const summary = summarizeStream(stream);
   return {
     streamId: stream.id,
     name: stream.name,
     status: stream.status,
     start: stream.start,
-    feePct: stream.feePct,
-    totals: summary.totals,
+    salesTotal: summary.totals.rev,
+    spinsPerBreak: SPINS_PER_BREAK,
     breaks: summary.rounds
       .slice()
       .sort((a, b) => (a.breakNumber || 0) - (b.breakNumber || 0))
       .map((round) => {
-        const breakCost =
+        const running =
           round.costs.find((line) => line.name === "Break cost" && !line.preset)
             ?.amount ?? 0;
         return {
           id: round.id,
-          name: round.name,
-          breakNumber: round.breakNumber ?? null,
           label:
             round.breakNumber != null
               ? breakLabel(round.breakNumber)
               : round.name,
-          packs: round.packs,
-          ppp: round.ppp,
-          breakCost,
-          cost: round.cost,
-          rev: round.rev,
-          net: round.net,
-          n: round.n,
+          breakNumber: round.breakNumber ?? null,
+          sales: round.rev,
+          spins: round.n,
+          running,
           duplicate: !!round.duplicate,
           duplicateNote: round.duplicateNote || null,
         };
       }),
   };
+}
+
+export async function getLiveStreamerView() {
+  if (!adminConfigured()) throw new Error("Firebase Admin not configured");
+  const stream = await findLiveStream();
+  if (!stream) return null;
+  return toStreamerView(stream);
 }
 
 export async function setLiveBreakCost(roundId: string, amount: number) {
@@ -100,46 +101,7 @@ export async function setLiveBreakCost(roundId: string, amount: number) {
     { merge: true },
   );
 
-  const next: BreakStream = { ...stream, rounds };
-  return getLiveStreamerViewFrom(next);
-}
-
-function getLiveStreamerViewFrom(stream: BreakStream) {
-  const summary = summarizeStream(stream);
-  return {
-    streamId: stream.id,
-    name: stream.name,
-    status: stream.status,
-    start: stream.start,
-    feePct: stream.feePct,
-    totals: summary.totals,
-    breaks: summary.rounds
-      .slice()
-      .sort((a, b) => (a.breakNumber || 0) - (b.breakNumber || 0))
-      .map((round) => {
-        const breakCost =
-          round.costs.find((line) => line.name === "Break cost" && !line.preset)
-            ?.amount ?? 0;
-        return {
-          id: round.id,
-          name: round.name,
-          breakNumber: round.breakNumber ?? null,
-          label:
-            round.breakNumber != null
-              ? breakLabel(round.breakNumber)
-              : round.name,
-          packs: round.packs,
-          ppp: round.ppp,
-          breakCost,
-          cost: round.cost,
-          rev: round.rev,
-          net: round.net,
-          n: round.n,
-          duplicate: !!round.duplicate,
-          duplicateNote: round.duplicateNote || null,
-        };
-      }),
-  };
+  return toStreamerView({ ...stream, rounds });
 }
 
 /** Re-parse helper kept for tests / future admin tools. */

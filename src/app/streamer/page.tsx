@@ -3,7 +3,7 @@ import { Suspense } from "react";
 import StreamerHome from "./StreamerHome";
 
 export const metadata: Metadata = {
-  title: "Break costs",
+  title: "Streamer hub",
   robots: { index: false, follow: false },
 };
 

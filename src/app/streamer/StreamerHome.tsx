@@ -6,16 +6,11 @@ import { money } from "@/dash/streamCalc";
 
 type BreakRow = {
   id: string;
-  name: string;
-  breakNumber: number | null;
   label: string;
-  packs: number;
-  ppp: number;
-  breakCost: number;
-  cost: number;
-  rev: number;
-  net: number;
-  n: number;
+  breakNumber: number | null;
+  sales: number;
+  spins: number;
+  running: number;
   duplicate: boolean;
   duplicateNote: string | null;
 };
@@ -24,7 +19,8 @@ type StreamView = {
   streamId: string;
   name: string;
   status: string;
-  totals: { net: number; rev: number; cost: number };
+  salesTotal: number;
+  spinsPerBreak: number;
   breaks: BreakRow[];
 };
 
@@ -65,8 +61,7 @@ export default function StreamerHome() {
           const next = { ...prev };
           for (const row of data.stream!.breaks) {
             if (next[row.id] === undefined) {
-              next[row.id] =
-                row.breakCost > 0 ? String(row.breakCost) : "";
+              next[row.id] = row.running > 0 ? String(row.running) : "";
             }
           }
           return next;
@@ -84,11 +79,11 @@ export default function StreamerHome() {
     return () => window.clearInterval(id);
   }, [refresh]);
 
-  const saveCost = async (roundId: string) => {
+  const saveRunning = async (roundId: string) => {
     if (!key || savingId) return;
     const amount = Number(drafts[roundId] || 0);
     if (!Number.isFinite(amount) || amount < 0) {
-      setError("Enter a cost of 0 or more.");
+      setError("Enter 0 or more for what you’re running.");
       return;
     }
     setSavingId(roundId);
@@ -110,6 +105,13 @@ export default function StreamerHome() {
       if (data.stream) {
         setStream(data.stream);
         setLive(true);
+        const row = data.stream.breaks.find((b) => b.id === roundId);
+        if (row) {
+          setDrafts((prev) => ({
+            ...prev,
+            [roundId]: row.running > 0 ? String(row.running) : "",
+          }));
+        }
       }
     } catch {
       setError("Save failed.");
@@ -122,14 +124,14 @@ export default function StreamerHome() {
     <main className="min-h-dvh bg-zinc-950 text-zinc-50">
       <div className="mx-auto max-w-lg px-4 pt-[max(1.25rem,env(safe-area-inset-top))] pb-[max(2rem,env(safe-area-inset-bottom))]">
         <p className="text-xs font-medium tracking-[0.16em] text-zinc-500 uppercase">
-          Streamer
+          Streamer hub
         </p>
         <h1 className="mt-1 text-3xl font-semibold tracking-tight">
-          Break costs
+          Your breaks
         </h1>
         <p className="mt-2 text-sm leading-6 text-zinc-400">
-          No login — bookmark this link. Enter what you ran for each break #
-          as orders come in.
+          Sales only (before fees). Enter what you’re putting into each break.
+          Bookmark this link — no login.
         </p>
 
         {error && (
@@ -140,7 +142,7 @@ export default function StreamerHome() {
 
         {live === false && !error && (
           <p className="mt-8 text-center text-sm text-zinc-500">
-            No live stream yet. Start one on the team dash.
+            No live stream yet. Wait for the team to start one.
           </p>
         )}
 
@@ -151,15 +153,18 @@ export default function StreamerHome() {
                 Live
               </p>
               <h2 className="mt-1 text-xl font-semibold">{stream.name}</h2>
-              <p className="mt-2 text-sm text-zinc-400">
-                {money(stream.totals.net)} net · {money(stream.totals.rev)} sales
+              <p className="mt-3 text-xs tracking-wide text-zinc-500 uppercase">
+                Sales total
+              </p>
+              <p className="mt-1 text-3xl font-semibold tabular-nums tracking-tight">
+                {money(stream.salesTotal)}
               </p>
             </section>
 
             <ul className="mt-5 space-y-3">
               {stream.breaks.length === 0 ? (
                 <li className="rounded-2xl border border-dashed border-zinc-800 px-4 py-8 text-center text-sm text-zinc-500">
-                  Waiting for orders with a # in the listing name.
+                  Waiting for break # orders…
                 </li>
               ) : (
                 stream.breaks.map((row) => (
@@ -177,27 +182,28 @@ export default function StreamerHome() {
                           {row.label}
                         </p>
                         <p className="mt-1 text-sm text-zinc-400">
-                          {row.n} orders · {money(row.rev)} sales
+                          {row.spins}/{stream.spinsPerBreak} spins
                         </p>
                       </div>
-                      <p
-                        className={`text-right text-lg font-semibold tabular-nums ${
-                          row.net >= 0 ? "text-emerald-400" : "text-red-400"
-                        }`}
-                      >
-                        {money(row.net)}
-                      </p>
+                      <div className="text-right">
+                        <p className="text-[11px] tracking-wide text-zinc-500 uppercase">
+                          Sales
+                        </p>
+                        <p className="text-xl font-semibold tabular-nums">
+                          {money(row.sales)}
+                        </p>
+                      </div>
                     </div>
 
                     {row.duplicate && (
                       <p className="mt-3 rounded-xl bg-amber-900/50 px-3 py-2 text-sm text-amber-100">
                         {row.duplicateNote ||
-                          "This break # looks duplicated — check the listing title."}
+                          "This break # looks duplicated — check with the team."}
                       </p>
                     )}
 
                     <label className="mt-4 block text-xs tracking-wide text-zinc-500 uppercase">
-                      Cost for this break
+                      What you’re running ($)
                       <div className="mt-1 flex gap-2">
                         <input
                           inputMode="decimal"
@@ -214,7 +220,7 @@ export default function StreamerHome() {
                         <button
                           type="button"
                           disabled={savingId === row.id}
-                          onClick={() => void saveCost(row.id)}
+                          onClick={() => void saveRunning(row.id)}
                           className="rounded-xl bg-zinc-100 px-4 py-3 text-sm font-medium text-zinc-900 disabled:opacity-50"
                         >
                           {savingId === row.id ? "…" : "Save"}
