@@ -56,6 +56,7 @@ export default function SourcingApp() {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [step, setStep] = useState<Step>("list");
   const [barcode, setBarcode] = useState("");
+  const [stockQuery, setStockQuery] = useState("");
   const [notice, setNotice] = useState<string | null>(null);
   const [showDate, setShowDate] = useState(todayInputValue);
   const [channelDraft, setChannelDraft] = useState("");
@@ -155,6 +156,31 @@ export default function SourcingApp() {
         return bLatest.localeCompare(aLatest);
       });
   }, [database]);
+
+  const filteredProductsOnHand = useMemo(() => {
+    const q = stockQuery.trim().toLowerCase();
+    if (!q) return productsOnHand;
+    return productsOnHand.filter(
+      (product) =>
+        product.name.toLowerCase().includes(q) ||
+        product.barcode.toLowerCase().includes(q),
+    );
+  }, [productsOnHand, stockQuery]);
+
+  const filteredSales = useMemo(() => {
+    const q = stockQuery.trim().toLowerCase();
+    if (!q) return database.sales;
+    return database.sales.filter((sale) => {
+      const name =
+        database.products.find((product) => product.barcode === sale.barcode)
+          ?.name || sale.barcode;
+      return (
+        name.toLowerCase().includes(q) ||
+        sale.barcode.toLowerCase().includes(q) ||
+        sale.stream.toLowerCase().includes(q)
+      );
+    });
+  }, [database.products, database.sales, stockQuery]);
 
   const addLot = (input: { name: string; quantity: number; totalCostCents: number }) => {
     const id = generateId();
@@ -440,15 +466,36 @@ export default function SourcingApp() {
           <p className="mt-4 rounded-xl bg-zinc-900 px-4 py-3 text-sm text-white">{notice}</p>
         )}
 
+        {productsOnHand.length > 0 || database.sales.length > 0 ? (
+          <label className="mt-5 block">
+            <span className="sr-only">Search stock</span>
+            <input
+              type="search"
+              value={stockQuery}
+              onChange={(event) => setStockQuery(event.target.value)}
+              placeholder="Search name or barcode"
+              enterKeyHint="search"
+              autoCapitalize="off"
+              autoCorrect="off"
+              spellCheck={false}
+              className="w-full rounded-xl border border-zinc-300 bg-white px-3 py-3 text-base outline-none focus:border-zinc-900"
+            />
+          </label>
+        ) : null}
+
         {productsOnHand.length === 0 ? (
           <p className="mt-16 text-center text-sm text-zinc-500">
             {database.sales.length > 0
               ? "Nothing left on hand."
               : "Nothing sourced yet. Scan the first barcode."}
           </p>
+        ) : filteredProductsOnHand.length === 0 ? (
+          <p className="mt-8 text-center text-sm text-zinc-500">
+            No stock matches “{stockQuery.trim()}”.
+          </p>
         ) : (
           <ul className="mt-6 space-y-4">
-            {productsOnHand.map((product) => (
+            {filteredProductsOnHand.map((product) => (
               <ProductStack
                 key={product.barcode}
                 barcode={product.barcode}
@@ -464,12 +511,13 @@ export default function SourcingApp() {
         )}
 
         <SoldList
-          sales={database.sales}
+          sales={filteredSales}
           nameFor={(code) =>
             database.products.find((product) => product.barcode === code)?.name || code
           }
           latestId={database.sales[0]?.id}
           onUndo={undoLatest}
+          queryActive={Boolean(stockQuery.trim())}
         />
       </div>
 
@@ -1100,13 +1148,25 @@ function SoldList({
   nameFor,
   latestId,
   onUndo,
+  queryActive = false,
 }: {
   sales: Sale[];
   nameFor: (barcode: string) => string;
   latestId?: string;
   onUndo: () => void;
+  queryActive?: boolean;
 }) {
-  if (sales.length === 0) return null;
+  if (sales.length === 0) {
+    if (!queryActive) return null;
+    return (
+      <section className="mt-8">
+        <h2 className="text-sm font-medium tracking-wide text-zinc-400 uppercase">
+          Sold
+        </h2>
+        <p className="mt-3 text-sm text-zinc-500">No sold items match.</p>
+      </section>
+    );
+  }
 
   const groups: { stream: string; sales: Sale[] }[] = [];
   for (const sale of sales) {
