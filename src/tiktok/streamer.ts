@@ -2,8 +2,12 @@ import { FieldValue } from "firebase-admin/firestore";
 import { breakLabel } from "@/dash/breakNumber";
 import { SPINS_PER_BREAK } from "@/dash/orderKind";
 import { summarizeStream } from "@/dash/streamCalc";
-import { parseStream } from "@/dash/streamParse";
-import type { BreakStream } from "@/dash/streamTypes";
+import {
+  ensurePresetCostLines,
+  newId,
+  parseStream,
+} from "@/dash/streamParse";
+import { PRESET_COSTS, type BreakStream } from "@/dash/streamTypes";
 import { turboWorkspaceId } from "@/dash/workspace";
 import { adminConfigured, adminDb } from "./admin";
 import { findLiveStream } from "./store";
@@ -18,11 +22,7 @@ export function streamerKeyConfigured() {
   return Boolean(process.env.STREAMER_KEY?.trim());
 }
 
-function newId() {
-  return `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
-}
-
-/** Public streamer hub payload — sales only, no fees / margin / cost totals. */
+/** Public streamer hub payload — sales + pack counts only. */
 export function toStreamerView(stream: BreakStream) {
   const summary = summarizeStream(stream);
   return {
@@ -32,13 +32,19 @@ export function toStreamerView(stream: BreakStream) {
     start: stream.start,
     salesTotal: summary.totals.rev,
     spinsPerBreak: SPINS_PER_BREAK,
+    packNames: [...PRESET_COSTS],
     breaks: summary.rounds
       .slice()
       .sort((a, b) => (a.breakNumber || 0) - (b.breakNumber || 0))
       .map((round) => {
-        const running =
-          round.costs.find((line) => line.name === "Break cost" && !line.preset)
-            ?.amount ?? 0;
+        const costs = ensurePresetCostLines(round.costs);
+        const packs = PRESET_COSTS.map((name) => {
+          const line = costs.find((c) => c.name === name && c.preset);
+          return {
+            name,
+            qty: Math.max(0, Number(line?.qty) || 0),
+          };
+        });
         return {
           id: round.id,
           label:
@@ -48,7 +54,7 @@ export function toStreamerView(stream: BreakStream) {
           breakNumber: round.breakNumber ?? null,
           sales: round.rev,
           spins: round.n,
-          running,
+          packs,
           duplicate: !!round.duplicate,
           duplicateNote: round.duplicateNote || null,
         };
@@ -63,6 +69,50 @@ export async function getLiveStreamerView() {
   return toStreamerView(stream);
 }
 
+export async function setLiveBreakPacks(
+  roundId: string,
+  packs: Record<string, number>,
+) {
+  if (!adminConfigured()) throw new Error("Firebase Admin not configured");
+  const stream = await findLiveStream();
+  if (!stream) throw new Error("No live stream");
+
+  const rounds = stream.rounds.map((round) => {
+    if (round.id !== roundId) return round;
+    let costs = ensurePresetCostLines(round.costs);
+    // Drop legacy freeform "Break cost" lines from the old streamer flow.
+    costs = costs.filter(
+      (line) => !(line.name === "Break cost" && !line.preset),
+    );
+    costs = costs.map((line) => {
+      if (!line.preset || !(line.name in packs)) return line;
+      const qty = Math.max(0, Math.floor(Number(packs[line.name]) || 0));
+      const unitPrice = Math.max(0, Number(line.unitPrice) || 0);
+      return {
+        ...line,
+        qty,
+        unitPrice,
+        amount: Math.round(qty * unitPrice * 100) / 100,
+      };
+    });
+    return { ...round, costs };
+  });
+
+  const ref = adminDb().doc(
+    `workspaces/${turboWorkspaceId()}/streams/${stream.id}`,
+  );
+  await ref.set(
+    {
+      rounds,
+      updatedAt: FieldValue.serverTimestamp(),
+    },
+    { merge: true },
+  );
+
+  return toStreamerView({ ...stream, rounds });
+}
+
+/** @deprecated use setLiveBreakPacks */
 export async function setLiveBreakCost(roundId: string, amount: number) {
   if (!adminConfigured()) throw new Error("Firebase Admin not configured");
   const stream = await findLiveStream();
@@ -70,13 +120,14 @@ export async function setLiveBreakCost(roundId: string, amount: number) {
   const safe = Math.max(0, Number(amount) || 0);
   const rounds = stream.rounds.map((round) => {
     if (round.id !== roundId) return round;
-    const existing = round.costs.find(
+    const costs = ensurePresetCostLines(round.costs);
+    const existing = costs.find(
       (line) => line.name === "Break cost" && !line.preset,
     );
     if (existing) {
       return {
         ...round,
-        costs: round.costs.map((line) =>
+        costs: costs.map((line) =>
           line.id === existing.id ? { ...line, amount: safe } : line,
         ),
       };
@@ -84,7 +135,7 @@ export async function setLiveBreakCost(roundId: string, amount: number) {
     return {
       ...round,
       costs: [
-        ...round.costs,
+        ...costs,
         { id: newId(), name: "Break cost", amount: safe, preset: false },
       ],
     };
@@ -104,7 +155,6 @@ export async function setLiveBreakCost(roundId: string, amount: number) {
   return toStreamerView({ ...stream, rounds });
 }
 
-/** Re-parse helper kept for tests / future admin tools. */
 export function parseLiveStreamDoc(
   id: string,
   data: Record<string, unknown>,

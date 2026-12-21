@@ -498,11 +498,62 @@ export async function updateCostAmount(
     if (round.id !== roundId) return round;
     return {
       ...round,
-      costs: round.costs.map((line) =>
-        line.id === costId
-          ? { ...line, amount: Math.max(0, Number(amount) || 0) }
-          : line,
-      ),
+      costs: round.costs.map((line) => {
+        if (line.id !== costId) return line;
+        const nextAmount = Math.max(0, Number(amount) || 0);
+        if (line.preset) {
+          const qty = Math.max(0, Number(line.qty) || 0);
+          const unitPrice = qty > 0 ? nextAmount / qty : nextAmount;
+          return {
+            ...line,
+            amount: nextAmount,
+            qty,
+            unitPrice: Math.round(unitPrice * 100) / 100,
+          };
+        }
+        return { ...line, amount: nextAmount };
+      }),
+    };
+  });
+  await writeStream(stream);
+  return stream;
+}
+
+export async function updateCostLine(
+  streamId: string,
+  roundId: string,
+  costId: string,
+  patch: { qty?: number; unitPrice?: number; amount?: number },
+) {
+  const stream = await getStream(streamId);
+  if (!stream) return null;
+  stream.rounds = stream.rounds.map((round) => {
+    if (round.id !== roundId) return round;
+    return {
+      ...round,
+      costs: round.costs.map((line) => {
+        if (line.id !== costId) return line;
+        const qty =
+          patch.qty === undefined
+            ? Math.max(0, Number(line.qty) || 0)
+            : Math.max(0, Math.floor(Number(patch.qty) || 0));
+        const unitPrice =
+          patch.unitPrice === undefined
+            ? Math.max(0, Number(line.unitPrice) || 0)
+            : Math.max(0, Number(patch.unitPrice) || 0);
+        if (line.preset || patch.qty !== undefined || patch.unitPrice !== undefined) {
+          return {
+            ...line,
+            qty,
+            unitPrice,
+            amount: Math.round(qty * unitPrice * 100) / 100,
+          };
+        }
+        return {
+          ...line,
+          amount: Math.max(0, Number(patch.amount ?? line.amount) || 0),
+        };
+      }),
     };
   });
   await writeStream(stream);

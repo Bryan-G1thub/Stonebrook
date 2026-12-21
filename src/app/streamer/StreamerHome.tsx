@@ -4,13 +4,15 @@ import { useCallback, useEffect, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { money } from "@/dash/streamCalc";
 
+type PackRow = { name: string; qty: number };
+
 type BreakRow = {
   id: string;
   label: string;
   breakNumber: number | null;
   sales: number;
   spins: number;
-  running: number;
+  packs: PackRow[];
   duplicate: boolean;
   duplicateNote: string | null;
 };
@@ -21,6 +23,7 @@ type StreamView = {
   status: string;
   salesTotal: number;
   spinsPerBreak: number;
+  packNames: string[];
   breaks: BreakRow[];
 };
 
@@ -30,7 +33,9 @@ export default function StreamerHome() {
   const [stream, setStream] = useState<StreamView | null>(null);
   const [live, setLive] = useState<boolean | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const [drafts, setDrafts] = useState<Record<string, Record<string, string>>>(
+    {},
+  );
   const [savingId, setSavingId] = useState<string | null>(null);
 
   const refresh = useCallback(async () => {
@@ -60,9 +65,12 @@ export default function StreamerHome() {
         setDrafts((prev) => {
           const next = { ...prev };
           for (const row of data.stream!.breaks) {
-            if (next[row.id] === undefined) {
-              next[row.id] = row.running > 0 ? String(row.running) : "";
+            if (next[row.id]) continue;
+            const packDraft: Record<string, string> = {};
+            for (const pack of row.packs) {
+              packDraft[pack.name] = pack.qty > 0 ? String(pack.qty) : "";
             }
+            next[row.id] = packDraft;
           }
           return next;
         });
@@ -79,12 +87,12 @@ export default function StreamerHome() {
     return () => window.clearInterval(id);
   }, [refresh]);
 
-  const saveRunning = async (roundId: string) => {
-    if (!key || savingId) return;
-    const amount = Number(drafts[roundId] || 0);
-    if (!Number.isFinite(amount) || amount < 0) {
-      setError("Enter 0 or more for what you’re running.");
-      return;
+  const savePacks = async (roundId: string) => {
+    if (!key || savingId || !stream) return;
+    const draft = drafts[roundId] || {};
+    const packs: Record<string, number> = {};
+    for (const name of stream.packNames) {
+      packs[name] = Math.max(0, Math.floor(Number(draft[name]) || 0));
     }
     setSavingId(roundId);
     setError(null);
@@ -92,7 +100,7 @@ export default function StreamerHome() {
       const res = await fetch("/api/streamer/cost", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ key, roundId, amount }),
+        body: JSON.stringify({ key, roundId, packs }),
       });
       const data = (await res.json()) as {
         stream?: StreamView;
@@ -107,10 +115,11 @@ export default function StreamerHome() {
         setLive(true);
         const row = data.stream.breaks.find((b) => b.id === roundId);
         if (row) {
-          setDrafts((prev) => ({
-            ...prev,
-            [roundId]: row.running > 0 ? String(row.running) : "",
-          }));
+          const packDraft: Record<string, string> = {};
+          for (const pack of row.packs) {
+            packDraft[pack.name] = pack.qty > 0 ? String(pack.qty) : "";
+          }
+          setDrafts((prev) => ({ ...prev, [roundId]: packDraft }));
         }
       }
     } catch {
@@ -130,8 +139,8 @@ export default function StreamerHome() {
           Your breaks
         </h1>
         <p className="mt-2 text-sm leading-6 text-zinc-400">
-          Sales only (before fees). Enter what you’re putting into each break.
-          Bookmark this link — no login.
+          Sales only (before fees). Enter how many of each pack / promo you put
+          into the break. Bookmark this link — no login.
         </p>
 
         {error && (
@@ -202,31 +211,47 @@ export default function StreamerHome() {
                       </p>
                     )}
 
-                    <label className="mt-4 block text-xs tracking-wide text-zinc-500 uppercase">
-                      What you’re running ($)
-                      <div className="mt-1 flex gap-2">
-                        <input
-                          inputMode="decimal"
-                          value={drafts[row.id] ?? ""}
-                          onChange={(event) =>
-                            setDrafts((prev) => ({
-                              ...prev,
-                              [row.id]: event.target.value,
-                            }))
-                          }
-                          placeholder="0"
-                          className="min-w-0 flex-1 rounded-xl border border-zinc-700 bg-zinc-950 px-3 py-3 text-lg tabular-nums text-zinc-50 outline-none focus:border-zinc-400"
-                        />
-                        <button
-                          type="button"
-                          disabled={savingId === row.id}
-                          onClick={() => void saveRunning(row.id)}
-                          className="rounded-xl bg-zinc-100 px-4 py-3 text-sm font-medium text-zinc-900 disabled:opacity-50"
+                    <div className="mt-4 space-y-2">
+                      <p className="text-xs tracking-wide text-zinc-500 uppercase">
+                        What you’re running
+                      </p>
+                      {(drafts[row.id]
+                        ? stream.packNames
+                        : row.packs.map((p) => p.name)
+                      ).map((name) => (
+                        <label
+                          key={name}
+                          className="flex items-center gap-3 text-sm text-zinc-300"
                         >
-                          {savingId === row.id ? "…" : "Save"}
-                        </button>
-                      </div>
-                    </label>
+                          <span className="min-w-0 flex-1 leading-snug">
+                            {name}
+                          </span>
+                          <input
+                            inputMode="numeric"
+                            value={drafts[row.id]?.[name] ?? ""}
+                            onChange={(event) =>
+                              setDrafts((prev) => ({
+                                ...prev,
+                                [row.id]: {
+                                  ...(prev[row.id] || {}),
+                                  [name]: event.target.value,
+                                },
+                              }))
+                            }
+                            placeholder="0"
+                            className="w-20 rounded-xl border border-zinc-700 bg-zinc-950 px-3 py-2 text-right text-base tabular-nums text-zinc-50 outline-none focus:border-zinc-400"
+                          />
+                        </label>
+                      ))}
+                      <button
+                        type="button"
+                        disabled={savingId === row.id}
+                        onClick={() => void savePacks(row.id)}
+                        className="mt-2 w-full rounded-xl bg-zinc-100 py-3 text-sm font-medium text-zinc-900 disabled:opacity-50"
+                      >
+                        {savingId === row.id ? "Saving…" : "Save packs"}
+                      </button>
+                    </div>
                   </li>
                 ))
               )}

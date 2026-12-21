@@ -1,4 +1,5 @@
 import { countsAsSpin } from "./orderKind";
+import { costLineTotal } from "./streamParse";
 import type {
   BreakStream,
   Round,
@@ -22,7 +23,7 @@ export function money(n: number) {
 
 export function roundCost(round: Round) {
   const extra = (round.costs || []).reduce(
-    (sum, line) => sum + Math.max(0, +line.amount || 0),
+    (sum, line) => sum + costLineTotal(line),
     0,
   );
   return r2(round.packs * round.ppp + extra);

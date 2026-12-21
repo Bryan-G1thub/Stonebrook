@@ -1,7 +1,12 @@
 export type CostLine = {
   id: string;
   name: string;
+  /** Dollar total used in P/L (qty × unitPrice for pack lines). */
   amount: number;
+  /** Pack / promo count (streamer enters this). */
+  qty?: number;
+  /** Dollars each (team sets this). */
+  unitPrice?: number;
   preset?: boolean;
 };
 
@@ -98,10 +103,14 @@ export type StreamSummary = {
   rounds: RoundSummary[];
 };
 
+/** Pack / promo lines the streamer counts per break. */
 export const PRESET_COSTS = [
+  "30th Celebration Pack",
   "Classic Collection Pack",
-  "Pikachu Day Promo",
-  "Pikachu Night Promo",
   "Espeon Promo",
   "Umbreon Promo",
+  "Pikachu Day Promo",
+  "Pikachu Night Promo",
 ] as const;
+
+export type PresetCostName = (typeof PRESET_COSTS)[number];

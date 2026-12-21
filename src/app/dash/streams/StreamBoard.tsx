@@ -19,6 +19,7 @@ import {
   trashDaysLeft,
   toggleManualSale,
   updateCostAmount,
+  updateCostLine,
   updateFee,
   updateRound,
   watchStream,
@@ -497,38 +498,106 @@ export default function StreamBoard({ streamId }: { streamId: string }) {
             </p>
 
             <div className="mt-4 space-y-2">
-              {activeRound.costs.map((line) => (
-                <div key={line.id} className="flex items-center gap-2">
-                  <span className="min-w-0 flex-1 truncate text-sm">{line.name}</span>
-                  <input
-                    type="number"
-                    inputMode="decimal"
-                    disabled={!live}
-                    defaultValue={line.amount || ""}
-                    key={`${line.id}-${line.amount}`}
-                    onBlur={(event) =>
-                      void updateCostAmount(stream.id,
-                        activeRound.id,
-                        line.id,
-                        Number(event.target.value),
-                      )
-                    }
-                    className="w-24 rounded-lg border border-zinc-300 px-2 py-1.5 text-right text-sm outline-none focus:border-zinc-900 disabled:bg-zinc-100"
-                    placeholder="0"
-                  />
-                  {!line.preset && live && (
-                    <button
-                      type="button"
-                      onClick={() =>
-                        void deleteCost(stream.id, activeRound.id, line.id)
+              <div className="flex items-center gap-2 text-[11px] tracking-wide text-zinc-400 uppercase">
+                <span className="min-w-0 flex-1">Pack / cost</span>
+                <span className="w-14 text-right">Qty</span>
+                <span className="w-16 text-right">$/ea</span>
+                <span className="w-16 text-right">Total</span>
+                <span className="w-6" aria-hidden />
+              </div>
+              {activeRound.costs.map((line) =>
+                line.preset ? (
+                  <div key={line.id} className="flex items-center gap-2">
+                    <span className="min-w-0 flex-1 truncate text-sm">
+                      {line.name}
+                    </span>
+                    <input
+                      type="number"
+                      inputMode="numeric"
+                      disabled={!live}
+                      defaultValue={line.qty || ""}
+                      key={`${line.id}-qty-${line.qty ?? 0}`}
+                      onBlur={(event) =>
+                        void updateCostLine(
+                          stream.id,
+                          activeRound.id,
+                          line.id,
+                          { qty: Number(event.target.value) },
+                        )
                       }
-                      className="px-2 text-sm text-zinc-400"
-                    >
-                      ✕
-                    </button>
-                  )}
-                </div>
-              ))}
+                      className="w-14 rounded-lg border border-zinc-300 px-1.5 py-1.5 text-right text-sm outline-none focus:border-zinc-900 disabled:bg-zinc-100"
+                      placeholder="0"
+                      title="Pack count (streamer also sets this)"
+                    />
+                    <input
+                      type="number"
+                      inputMode="decimal"
+                      disabled={!live}
+                      defaultValue={line.unitPrice || ""}
+                      key={`${line.id}-unit-${line.unitPrice ?? 0}`}
+                      onBlur={(event) =>
+                        void updateCostLine(
+                          stream.id,
+                          activeRound.id,
+                          line.id,
+                          { unitPrice: Number(event.target.value) },
+                        )
+                      }
+                      className="w-16 rounded-lg border border-zinc-300 px-1.5 py-1.5 text-right text-sm outline-none focus:border-zinc-900 disabled:bg-zinc-100"
+                      placeholder="0"
+                      title="Cost each"
+                    />
+                    <span className="w-16 text-right text-sm tabular-nums text-zinc-600">
+                      {money(
+                        Math.round(
+                          (Math.max(0, Number(line.qty) || 0) *
+                            (Math.max(0, Number(line.unitPrice) || 0))) *
+                            100,
+                        ) / 100,
+                      )}
+                    </span>
+                    <span className="w-6" aria-hidden />
+                  </div>
+                ) : (
+                  <div key={line.id} className="flex items-center gap-2">
+                    <span className="min-w-0 flex-1 truncate text-sm">
+                      {line.name}
+                    </span>
+                    <span className="w-14" aria-hidden />
+                    <span className="w-16" aria-hidden />
+                    <input
+                      type="number"
+                      inputMode="decimal"
+                      disabled={!live}
+                      defaultValue={line.amount || ""}
+                      key={`${line.id}-${line.amount}`}
+                      onBlur={(event) =>
+                        void updateCostAmount(
+                          stream.id,
+                          activeRound.id,
+                          line.id,
+                          Number(event.target.value),
+                        )
+                      }
+                      className="w-16 rounded-lg border border-zinc-300 px-1.5 py-1.5 text-right text-sm outline-none focus:border-zinc-900 disabled:bg-zinc-100"
+                      placeholder="0"
+                    />
+                    {live ? (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void deleteCost(stream.id, activeRound.id, line.id)
+                        }
+                        className="w-6 px-1 text-sm text-zinc-400"
+                      >
+                        ✕
+                      </button>
+                    ) : (
+                      <span className="w-6" aria-hidden />
+                    )}
+                  </div>
+                ),
+              )}
               {live && (
                 <div className="flex gap-2 pt-1">
                   <input
@@ -547,7 +616,8 @@ export default function StreamBoard({ streamId }: { streamId: string }) {
                   <button
                     type="button"
                     onClick={() => {
-                      void addCost(stream.id,
+                      void addCost(
+                        stream.id,
                         activeRound.id,
                         costName,
                         Number(costAmount),

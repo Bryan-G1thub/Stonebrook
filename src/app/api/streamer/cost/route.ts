@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
+import { PRESET_COSTS } from "@/dash/streamTypes";
 import {
-  setLiveBreakCost,
+  setLiveBreakPacks,
   streamerKeyConfigured,
   streamerKeyOk,
 } from "@/tiktok/streamer";
@@ -18,7 +19,7 @@ export async function POST(req: NextRequest) {
     const body = (await req.json()) as {
       key?: string;
       roundId?: string;
-      amount?: number | string;
+      packs?: Record<string, number | string>;
     };
     const key = body.key || req.headers.get("x-streamer-key");
     if (!streamerKeyOk(key)) {
@@ -27,12 +28,15 @@ export async function POST(req: NextRequest) {
     if (!body.roundId) {
       return NextResponse.json({ error: "roundId required" }, { status: 400 });
     }
-    const amount = Number(body.amount);
-    if (!Number.isFinite(amount) || amount < 0) {
-      return NextResponse.json({ error: "bad amount" }, { status: 400 });
+
+    const packs: Record<string, number> = {};
+    for (const name of PRESET_COSTS) {
+      const raw = body.packs?.[name];
+      const qty = Math.max(0, Math.floor(Number(raw) || 0));
+      packs[name] = qty;
     }
 
-    const stream = await setLiveBreakCost(body.roundId, amount);
+    const stream = await setLiveBreakPacks(body.roundId, packs);
     return NextResponse.json({ ok: true, stream });
   } catch (error) {
     const message = error instanceof Error ? error.message : "failed";

@@ -23,8 +23,46 @@ function presetCosts(): CostLine[] {
     id: uid(),
     name,
     amount: 0,
+    qty: 0,
+    unitPrice: 0,
     preset: true,
   }));
+}
+
+export function costLineTotal(line: CostLine) {
+  const qty = Math.max(0, Number(line.qty) || 0);
+  const unit = Math.max(0, Number(line.unitPrice) || 0);
+  if (line.preset || line.qty != null || line.unitPrice != null) {
+    return Math.round(qty * unit * 100) / 100;
+  }
+  return Math.max(0, Number(line.amount) || 0);
+}
+
+/** Make sure every streamer pack line exists on the round. */
+export function ensurePresetCostLines(costs: CostLine[]): CostLine[] {
+  const next = costs.slice();
+  for (const name of PRESET_COSTS) {
+    if (next.some((line) => line.name === name && line.preset)) continue;
+    next.push({
+      id: uid(),
+      name,
+      amount: 0,
+      qty: 0,
+      unitPrice: 0,
+      preset: true,
+    });
+  }
+  return next.map((line) => {
+    if (!line.preset) return line;
+    const qty = Math.max(0, Number(line.qty) || 0);
+    const unitPrice = Math.max(0, Number(line.unitPrice) || 0);
+    return {
+      ...line,
+      qty,
+      unitPrice,
+      amount: Math.round(qty * unitPrice * 100) / 100,
+    };
+  });
 }
 
 function parseOrder(raw: Record<string, unknown>): StreamOrder | null {
@@ -85,10 +123,26 @@ function parseRound(raw: Record<string, unknown>): Round | null {
       if (!line || typeof line !== "object") continue;
       const item = line as Record<string, unknown>;
       if (typeof item.id !== "string" || typeof item.name !== "string") continue;
+      const amount =
+        typeof item.amount === "number" ? item.amount : Number(item.amount) || 0;
+      const qty =
+        item.qty == null
+          ? undefined
+          : typeof item.qty === "number"
+            ? item.qty
+            : Number(item.qty) || 0;
+      const unitPrice =
+        item.unitPrice == null
+          ? undefined
+          : typeof item.unitPrice === "number"
+            ? item.unitPrice
+            : Number(item.unitPrice) || 0;
       costs.push({
         id: item.id,
         name: item.name,
-        amount: typeof item.amount === "number" ? item.amount : Number(item.amount) || 0,
+        amount,
+        qty,
+        unitPrice,
         preset: !!item.preset,
       });
     }
@@ -100,7 +154,7 @@ function parseRound(raw: Record<string, unknown>): Round | null {
     start: asMillis(raw.start),
     packs: typeof raw.packs === "number" ? raw.packs : Number(raw.packs) || 0,
     ppp: typeof raw.ppp === "number" ? raw.ppp : Number(raw.ppp) || 0,
-    costs,
+    costs: ensurePresetCostLines(costs),
     breakNumber:
       typeof raw.breakNumber === "number"
         ? raw.breakNumber
@@ -184,12 +238,30 @@ export function makePresetCosts() {
 
 export function copyCostLines(list?: CostLine[]) {
   const source = list && list.length ? list : presetCosts();
-  return source.map((line) => ({
-    id: uid(),
-    name: line.name,
-    amount: Math.max(0, +line.amount || 0),
-    preset: !!line.preset,
-  }));
+  return ensurePresetCostLines(
+    source.map((line) => {
+      const unitPrice = Math.max(0, Number(line.unitPrice) || 0);
+      // Next break keeps $/each; streamer re-enters pack counts.
+      if (line.preset) {
+        return {
+          id: uid(),
+          name: line.name,
+          amount: 0,
+          qty: 0,
+          unitPrice,
+          preset: true,
+        };
+      }
+      return {
+        id: uid(),
+        name: line.name,
+        amount: Math.max(0, +line.amount || 0),
+        qty: Math.max(0, Number(line.qty) || 0),
+        unitPrice,
+        preset: false,
+      };
+    }),
+  );
 }
 
 export function newId() {
