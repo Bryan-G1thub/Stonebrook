@@ -29,12 +29,18 @@ export function spinsForExport(
     .filter((order) => countsAsSpin(order))
     .slice()
     .sort((a, b) => a.created - b.created)
-    .map((order, index) => ({
-      spin: index + 1,
-      breakLabel: breakLabelForOrder(order, map),
-      name: (order.productName || order.buyer || "").trim(),
-      salePrice: Math.round(Number(order.amount) * 100) / 100,
-    }));
+    .map((order, index) => {
+      const salePrice = Math.round(Number(order.amount) * 100) / 100;
+      return {
+        spin: index + 1,
+        breakLabel: breakLabelForOrder(order, map),
+        name: (order.productName || order.buyer || "").trim(),
+        salePrice,
+      };
+    })
+    // Guard: never ship $0 rows (tiny amounts that round down, etc.).
+    .filter((row) => row.salePrice > 0)
+    .map((row, index) => ({ ...row, spin: index + 1 }));
 }
 
 export function allStreamOrders(stream: BreakStream): StreamOrder[] {
@@ -49,6 +55,9 @@ export function spinsToCsv(
   roundsById?: Map<string, { breakNumber?: number | null; name: string }>,
 ) {
   const rows = spinsForExport(orders, roundsById);
+  const total = Math.round(
+    rows.reduce((sum, row) => sum + row.salePrice, 0) * 100,
+  ) / 100;
   const lines = [
     ["Spin", "Break", "Name", "Sale price"].map(csvCell).join(","),
     ...rows.map((row) =>
@@ -56,6 +65,7 @@ export function spinsToCsv(
         .map(csvCell)
         .join(","),
     ),
+    ["", "", "TOTAL", total].map(csvCell).join(","),
   ];
   // BOM so Excel keeps emoji / UTF-8 names intact.
   return `\uFEFF${lines.join("\r\n")}\r\n`;
