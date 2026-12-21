@@ -11,7 +11,6 @@ import {
   deleteManualSale,
   endStream,
   moveOrder,
-  newRound,
   refreshLiveOverlay,
   restoreStream,
   setStreamStart,
@@ -19,15 +18,14 @@ import {
   trashDaysLeft,
   toggleManualSale,
   updateCostAmount,
-  updateCostLine,
   updateFee,
-  updateRound,
+  updatePackPrice,
   watchStream,
   watchTikTokStatus,
   type TikTokUiStatus,
 } from "@/dash/streams";
 import { SPINS_PER_BREAK } from "@/dash/orderKind";
-import type { BreakStream } from "@/dash/streamTypes";
+import { PRESET_COSTS, type BreakStream } from "@/dash/streamTypes";
 
 function toDatetimeLocalValue(ms: number) {
   const local = new Date(ms - new Date(ms).getTimezoneOffset() * 60_000);
@@ -108,35 +106,23 @@ export default function StreamBoard({ streamId }: { streamId: string }) {
     [stream],
   );
 
-  const lastRound = summary?.rounds[summary.rounds.length - 1] ?? null;
+  const boardRounds = useMemo(() => {
+    if (!summary) return [];
+    const hasBreaks = summary.rounds.some((round) => round.breakNumber != null);
+    if (!hasBreaks) return summary.rounds;
+    // Hide leftover placeholder "Round 1" once # breaks exist.
+    return summary.rounds.filter((round) => round.breakNumber != null);
+  }, [summary]);
+
+  const lastRound = boardRounds[boardRounds.length - 1] ?? null;
   const activeRound =
-    summary?.rounds.find((round) => round.id === viewRoundId) || lastRound;
+    boardRounds.find((round) => round.id === viewRoundId) || lastRound;
 
   useEffect(() => {
-    const onKey = (event: KeyboardEvent) => {
-      if (!user || !stream || stream.status === "ended" || !activeRound) return;
-      const tag = (event.target as HTMLElement | null)?.tagName;
-      if (tag === "INPUT" || tag === "SELECT" || tag === "TEXTAREA") return;
-      if (event.key === "n" || event.key === "N") {
-        event.preventDefault();
-        void newRound(stream.id).then(() => setViewRoundId(null));
-      }
-      if (event.key === "+" || event.key === "=") {
-        event.preventDefault();
-        void updateRound(stream.id, activeRound.id, {
-          packs: activeRound.packs + 1,
-        });
-      }
-      if (event.key === "-") {
-        event.preventDefault();
-        void updateRound(stream.id, activeRound.id, {
-          packs: Math.max(0, activeRound.packs - 1),
-        });
-      }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [user, stream, activeRound]);
+    if (!viewRoundId || !summary) return;
+    const stillVisible = boardRounds.some((round) => round.id === viewRoundId);
+    if (!stillVisible) setViewRoundId(null);
+  }, [viewRoundId, boardRounds, summary]);
 
   if (!stream || !summary || !activeRound || !lastRound) {
     return (
@@ -403,7 +389,9 @@ export default function StreamBoard({ streamId }: { streamId: string }) {
           <section className="rounded-2xl border border-zinc-200 bg-white p-4 sm:p-5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h2 className="text-lg font-semibold">
-                {activeRound.name}
+                {activeRound.breakNumber != null
+                  ? `#${activeRound.breakNumber}`
+                  : activeRound.name}
                 {activeRound.id === lastRound.id ? " · live" : ""}
               </h2>
               <p
@@ -415,79 +403,6 @@ export default function StreamBoard({ streamId }: { streamId: string }) {
               </p>
             </div>
 
-            <div className="mt-4 flex flex-wrap items-end gap-3">
-              <div>
-                <p className="text-xs text-zinc-400 uppercase tracking-wide">Packs</p>
-                <div className="mt-1 flex items-center gap-2">
-                  <button
-                    type="button"
-                    disabled={!live}
-                    onClick={() =>
-                      void updateRound(stream.id, activeRound.id, {
-                        packs: Math.max(0, activeRound.packs - 1),
-                      })
-                    }
-                    className="h-11 w-11 rounded-xl border border-zinc-300 text-xl disabled:opacity-40"
-                  >
-                    −
-                  </button>
-                  <input
-                    type="number"
-                    inputMode="numeric"
-                    disabled={!live}
-                    defaultValue={activeRound.packs}
-                    key={`packs-${activeRound.id}-${activeRound.packs}`}
-                    onBlur={(event) =>
-                      void updateRound(stream.id, activeRound.id, {
-                        packs: Number(event.target.value),
-                      })
-                    }
-                    className="w-20 rounded-xl border border-zinc-300 px-2 py-2 text-center text-xl font-semibold outline-none focus:border-zinc-900 disabled:bg-zinc-100"
-                  />
-                  <button
-                    type="button"
-                    disabled={!live}
-                    onClick={() =>
-                      void updateRound(stream.id, activeRound.id, {
-                        packs: activeRound.packs + 1,
-                      })
-                    }
-                    className="h-11 w-11 rounded-xl border border-zinc-300 text-xl disabled:opacity-40"
-                  >
-                    +
-                  </button>
-                </div>
-              </div>
-              <label className="text-xs text-zinc-400 uppercase tracking-wide">
-                $ / pack
-                <input
-                  type="number"
-                  inputMode="decimal"
-                  disabled={!live}
-                  defaultValue={activeRound.ppp || ""}
-                  key={`ppp-${activeRound.id}-${activeRound.ppp}`}
-                  onBlur={(event) =>
-                    void updateRound(stream.id, activeRound.id, {
-                      ppp: Number(event.target.value),
-                    })
-                  }
-                  className="mt-1 block w-28 rounded-xl border border-zinc-300 px-3 py-2 text-xl font-semibold outline-none focus:border-zinc-900 disabled:bg-zinc-100"
-                />
-              </label>
-              {live && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setViewRoundId(null);
-                    void newRound(stream.id);
-                  }}
-                  className="ml-auto rounded-2xl bg-zinc-900 px-4 py-3 text-sm font-medium text-white"
-                >
-                  Next round <kbd className="ml-1 text-white/50">N</kbd>
-                </button>
-              )}
-            </div>
-
             <p className="mt-3 text-sm text-zinc-500">
               Cost {money(activeRound.cost)} · paid {money(activeRound.rev)} ·{" "}
               {activeRound.n} paid
@@ -497,74 +412,79 @@ export default function StreamBoard({ streamId }: { streamId: string }) {
               {activeRound.fail ? ` · ${money(activeRound.fail)} failed` : ""}
             </p>
 
-            <div className="mt-4 space-y-2">
-              <div className="flex items-center gap-2 text-[11px] tracking-wide text-zinc-400 uppercase">
-                <span className="min-w-0 flex-1">Pack / cost</span>
-                <span className="w-14 text-right">Qty</span>
-                <span className="w-16 text-right">$/ea</span>
-                <span className="w-16 text-right">Total</span>
-                <span className="w-6" aria-hidden />
-              </div>
-              {activeRound.costs.map((line) =>
-                line.preset ? (
-                  <div key={line.id} className="flex items-center gap-2">
-                    <span className="min-w-0 flex-1 truncate text-sm">
-                      {line.name}
-                    </span>
-                    <input
-                      type="number"
-                      inputMode="numeric"
-                      disabled={!live}
-                      defaultValue={line.qty || ""}
-                      key={`${line.id}-qty-${line.qty ?? 0}`}
-                      onBlur={(event) =>
-                        void updateCostLine(
-                          stream.id,
-                          activeRound.id,
-                          line.id,
-                          { qty: Number(event.target.value) },
-                        )
-                      }
-                      className="w-14 rounded-lg border border-zinc-300 px-1.5 py-1.5 text-right text-sm outline-none focus:border-zinc-900 disabled:bg-zinc-100"
-                      placeholder="0"
-                      title="Pack count (streamer also sets this)"
-                    />
+            <div className="mt-4 rounded-xl bg-zinc-50 px-3 py-3">
+              <p className="text-xs font-medium tracking-wide text-zinc-400 uppercase">
+                Pack $/each (all breaks)
+              </p>
+              <p className="mt-1 text-xs text-zinc-500">
+                One price each — streamer qty × these = break cost.
+              </p>
+              <div className="mt-3 space-y-2">
+                {PRESET_COSTS.map((name) => (
+                  <label
+                    key={name}
+                    className="flex items-center gap-3 text-sm text-zinc-700"
+                  >
+                    <span className="min-w-0 flex-1 truncate">{name}</span>
                     <input
                       type="number"
                       inputMode="decimal"
                       disabled={!live}
-                      defaultValue={line.unitPrice || ""}
-                      key={`${line.id}-unit-${line.unitPrice ?? 0}`}
+                      defaultValue={stream.packPrices?.[name] || ""}
+                      key={`price-${name}-${stream.packPrices?.[name] ?? 0}`}
                       onBlur={(event) =>
-                        void updateCostLine(
+                        void updatePackPrice(
                           stream.id,
-                          activeRound.id,
-                          line.id,
-                          { unitPrice: Number(event.target.value) },
+                          name,
+                          Number(event.target.value),
                         )
                       }
-                      className="w-16 rounded-lg border border-zinc-300 px-1.5 py-1.5 text-right text-sm outline-none focus:border-zinc-900 disabled:bg-zinc-100"
+                      className="w-20 rounded-lg border border-zinc-300 bg-white px-2 py-1.5 text-right text-sm outline-none focus:border-zinc-900 disabled:bg-zinc-100"
                       placeholder="0"
-                      title="Cost each"
                     />
-                    <span className="w-16 text-right text-sm tabular-nums text-zinc-600">
-                      {money(
-                        Math.round(
-                          (Math.max(0, Number(line.qty) || 0) *
-                            (Math.max(0, Number(line.unitPrice) || 0))) *
-                            100,
-                        ) / 100,
-                      )}
-                    </span>
-                    <span className="w-6" aria-hidden />
-                  </div>
-                ) : (
+                  </label>
+                ))}
+              </div>
+            </div>
+
+            <div className="mt-4 space-y-2">
+              <div className="flex items-center gap-2 text-[11px] tracking-wide text-zinc-400 uppercase">
+                <span className="min-w-0 flex-1">This break</span>
+                <span className="w-14 text-right">Qty</span>
+                <span className="w-16 text-right">Total</span>
+                <span className="w-6" aria-hidden />
+              </div>
+              {activeRound.costs
+                .filter((line) => line.preset)
+                .map((line) => {
+                  const qty = Math.max(0, Number(line.qty) || 0);
+                  const unit = Math.max(
+                    0,
+                    Number(stream.packPrices?.[line.name] ?? line.unitPrice) || 0,
+                  );
+                  return (
+                    <div key={line.id} className="flex items-center gap-2">
+                      <span className="min-w-0 flex-1 truncate text-sm">
+                        {line.name}
+                      </span>
+                      <span className="w-14 text-right text-sm tabular-nums text-zinc-600">
+                        {qty || "—"}
+                      </span>
+                      <span className="w-16 text-right text-sm tabular-nums text-zinc-800">
+                        {money(Math.round(qty * unit * 100) / 100)}
+                      </span>
+                      <span className="w-6" aria-hidden />
+                    </div>
+                  );
+                })}
+              {activeRound.costs
+                .filter((line) => !line.preset)
+                .map((line) => (
                   <div key={line.id} className="flex items-center gap-2">
                     <span className="min-w-0 flex-1 truncate text-sm">
                       {line.name}
                     </span>
                     <span className="w-14" aria-hidden />
-                    <span className="w-16" aria-hidden />
                     <input
                       type="number"
                       inputMode="decimal"
@@ -596,8 +516,7 @@ export default function StreamBoard({ streamId }: { streamId: string }) {
                       <span className="w-6" aria-hidden />
                     )}
                   </div>
-                ),
-              )}
+                ))}
               {live && (
                 <div className="flex gap-2 pt-1">
                   <input
@@ -707,9 +626,11 @@ export default function StreamBoard({ streamId }: { streamId: string }) {
                         }
                         className="rounded-lg border border-zinc-300 bg-white px-1.5 py-1 text-xs disabled:bg-zinc-100"
                       >
-                        {summary.rounds.map((round) => (
+                        {boardRounds.map((round) => (
                           <option key={round.id} value={round.id}>
-                            {round.name}
+                            {round.breakNumber != null
+                              ? `#${round.breakNumber}`
+                              : round.name}
                           </option>
                         ))}
                       </select>
@@ -813,10 +734,10 @@ export default function StreamBoard({ streamId }: { streamId: string }) {
           <section className="rounded-2xl border border-zinc-200 bg-white p-4 sm:p-5">
             <h2 className="text-lg font-semibold">Breaks</h2>
             <p className="mt-1 text-xs text-zinc-400">
-              Auto from listing # — skips are fine; reused #s get flagged.
+              Auto from listing # — skips are fine.
             </p>
             <ul className="mt-3 space-y-2">
-              {[...summary.rounds].reverse().map((round) => (
+              {[...boardRounds].reverse().map((round) => (
                 <li key={round.id}>
                   <button
                     type="button"
@@ -878,9 +799,6 @@ export default function StreamBoard({ streamId }: { streamId: string }) {
                 </li>
               ))}
             </ul>
-            <p className="mt-4 text-xs text-zinc-400">
-              Hotkeys: N next · + / − packs
-            </p>
           </section>
         </div>
       </div>

@@ -62,6 +62,11 @@ export type BreakStream = {
   status: "live" | "ended";
   /** Soft-delete timestamp; null/undefined = active. */
   deletedAt: number | null;
+  /**
+   * Universal $/each for preset packs — team sets once; every break's
+   * streamer qty × these prices drives cost.
+   */
+  packPrices: Record<string, number>;
   rounds: Round[];
   orders: Record<string, StreamOrder>;
   manual: StreamOrder[];

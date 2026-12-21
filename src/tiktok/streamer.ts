@@ -87,7 +87,10 @@ export async function setLiveBreakPacks(
     costs = costs.map((line) => {
       if (!line.preset || !(line.name in packs)) return line;
       const qty = Math.max(0, Math.floor(Number(packs[line.name]) || 0));
-      const unitPrice = Math.max(0, Number(line.unitPrice) || 0);
+      const unitPrice = Math.max(
+        0,
+        Number(stream.packPrices?.[line.name] ?? line.unitPrice) || 0,
+      );
       return {
         ...line,
         qty,

@@ -138,10 +138,6 @@ export default function StreamerHome() {
         <h1 className="mt-1 text-3xl font-semibold tracking-tight">
           Your breaks
         </h1>
-        <p className="mt-2 text-sm leading-6 text-zinc-400">
-          Sales only (before fees). Enter how many of each pack / promo you put
-          into the break. Bookmark this link — no login.
-        </p>
 
         {error && (
           <p className="mt-4 rounded-xl bg-red-950/80 px-4 py-3 text-sm text-red-200">

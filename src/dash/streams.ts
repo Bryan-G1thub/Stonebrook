@@ -18,12 +18,16 @@ import { summarizeStream } from "./streamCalc";
 import type { BreakStream, Round, StreamSummary } from "./streamTypes";
 import { turboWorkspaceId } from "./workspace";
 import {
+  applyPackPricesToCosts,
   copyCostLines,
+  emptyPackPrices,
   ensureRoundOne,
   makePresetCosts,
   newId,
+  normalizePackPrices,
   parseStream,
 } from "./streamParse";
+import { PRESET_COSTS } from "./streamTypes";
 
 export { parseStream } from "./streamParse";
 export type { BreakStream, StreamSummary } from "./streamTypes";
@@ -311,6 +315,7 @@ async function writeStream(stream: BreakStream) {
       end: stream.end,
       feePct: stream.feePct,
       status: stream.status,
+      packPrices: stream.packPrices || emptyPackPrices(),
       rounds: stream.rounds,
       orders: stream.orders,
       manual: stream.manual,
@@ -369,6 +374,11 @@ export async function startStream(name: string, startedAt?: number | null) {
       ? Math.min(startedAt, now)
       : now;
   const roundId = newId();
+  const packPrices = emptyPackPrices();
+  if (prev) {
+    const prevFull = await getStream(prev.id);
+    Object.assign(packPrices, normalizePackPrices(prevFull?.packPrices));
+  }
   const stream: BreakStream = {
     id: newId(),
     name: name.trim() || `Stream ${new Date(start).toLocaleString()}`,
@@ -377,6 +387,7 @@ export async function startStream(name: string, startedAt?: number | null) {
     feePct: prev?.feePct ?? 6,
     status: "live",
     deletedAt: null,
+    packPrices,
     rounds: [
       {
         id: roundId,
@@ -384,7 +395,7 @@ export async function startStream(name: string, startedAt?: number | null) {
         start,
         packs: 0,
         ppp: 0,
-        costs: makePresetCosts(),
+        costs: applyPackPricesToCosts(makePresetCosts(), packPrices),
       },
     ],
     orders: {},
@@ -484,6 +495,28 @@ export async function updateFee(streamId: string, feePct: number) {
     feePct: Math.max(0, Number(feePct) || 0),
     updatedAt: serverTimestamp(),
   });
+}
+
+/** Set universal $/each for a preset pack — updates every break's math. */
+export async function updatePackPrice(
+  streamId: string,
+  name: string,
+  unitPrice: number,
+) {
+  if (!(PRESET_COSTS as readonly string[]).includes(name)) return null;
+  const stream = await getStream(streamId);
+  if (!stream) return null;
+  const safe = Math.max(0, Number(unitPrice) || 0);
+  stream.packPrices = {
+    ...normalizePackPrices(stream.packPrices),
+    [name]: safe,
+  };
+  stream.rounds = stream.rounds.map((round) => ({
+    ...round,
+    costs: applyPackPricesToCosts(round.costs, stream.packPrices),
+  }));
+  await writeStream(stream);
+  return stream;
 }
 
 export async function updateCostAmount(

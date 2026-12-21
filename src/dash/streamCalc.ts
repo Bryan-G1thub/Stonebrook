@@ -21,9 +21,12 @@ export function money(n: number) {
   return n < 0 ? `-$${abs}` : `$${abs}`;
 }
 
-export function roundCost(round: Round) {
+export function roundCost(
+  round: Round,
+  packPrices?: Record<string, number>,
+) {
   const extra = (round.costs || []).reduce(
-    (sum, line) => sum + costLineTotal(line),
+    (sum, line) => sum + costLineTotal(line, packPrices),
     0,
   );
   return r2(round.packs * round.ppp + extra);
@@ -32,7 +35,7 @@ export function roundCost(round: Round) {
 export function summarizeStream(stream: BreakStream): StreamSummary {
   const rounds: RoundSummary[] = stream.rounds.map((round) => ({
     ...round,
-    cost: roundCost(round),
+    cost: roundCost(round, stream.packPrices),
     rev: 0,
     pending: 0,
     fail: 0,
