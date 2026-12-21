@@ -159,8 +159,21 @@ function payNum(pay: Record<string, unknown>, key: string) {
   return r2(parseFloat(String(pay[key] ?? 0)) || 0);
 }
 
-export function orderParts(pay: Record<string, unknown>): OrderParts {
+/**
+ * Auction hammer / item price only.
+ * Never total_amount, shipping, tax, or buyer-paid total.
+ */
+export function auctionSaleAmount(pay: Record<string, unknown>) {
+  // Prefer sub_total (winning bid / item). original_* is fallback only.
   const sale = payNum(pay, "sub_total");
+  if (sale > 0) return sale;
+  const original = payNum(pay, "original_total_product_price");
+  if (original > 0) return original;
+  return 0;
+}
+
+export function orderParts(pay: Record<string, unknown>): OrderParts {
+  const sale = auctionSaleAmount(pay);
   const shipping = payNum(pay, "shipping_fee");
   const tax = payNum(pay, "tax");
   const lines: OrderParts["lines"] = [];
@@ -389,7 +402,6 @@ export function ingestOrders(
   rounds: Round[];
   changed: boolean;
 } {
-  const cfg = tiktokConfig();
   let orders: Record<string, IngestOrder> = { ...stream.orders };
   let rounds = stream.rounds.slice();
   let changed = false;
@@ -400,11 +412,8 @@ export function ingestOrders(
 
   for (const raw of sorted) {
     const pay = (raw.payment || {}) as Record<string, unknown>;
-    const amount = r2(
-      parseFloat(
-        String(pay[cfg.amountField] ?? pay.total_amount ?? 0),
-      ) || 0,
-    );
+    // Spins / P/L use auction sale only — shipping/tax never enter amount.
+    const amount = auctionSaleAmount(pay);
     const parts = orderParts(pay);
     const created = (raw.create_time || 0) * 1000;
     const status = mapStatus(raw.status);
