@@ -114,11 +114,17 @@ export async function findLiveStream(): Promise<BreakStream | null> {
 export async function saveStreamOrders(
   stream: BreakStream,
   orders: BreakStream["orders"],
+  rounds?: BreakStream["rounds"],
 ) {
-  const next: BreakStream = { ...stream, orders };
+  const next: BreakStream = {
+    ...stream,
+    orders,
+    rounds: rounds ?? stream.rounds,
+  };
   await streamsCol().doc(stream.id).set(
     {
       orders,
+      ...(rounds ? { rounds } : {}),
       updatedAt: FieldValue.serverTimestamp(),
     },
     { merge: true },

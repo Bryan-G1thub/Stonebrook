@@ -41,8 +41,8 @@ export async function runTikTokPoll() {
 
     const since = Math.floor(stream.start / 1000) - 60;
     const list = await fetchOrdersSince(refreshed.tokens, since);
-    const { orders, changed } = ingestOrders(stream, list);
-    if (changed) await saveStreamOrders(stream, orders);
+    const { orders, rounds, changed } = ingestOrders(stream, list);
+    if (changed) await saveStreamOrders(stream, orders, rounds);
 
     const msg = `ok · ${Object.keys(orders).length} orders`;
     await writePollStatus({

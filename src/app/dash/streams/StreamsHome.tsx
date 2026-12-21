@@ -30,6 +30,7 @@ function Streams() {
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [nameDraft, setNameDraft] = useState("");
   const [copied, setCopied] = useState(false);
+  const [streamerCopied, setStreamerCopied] = useState(false);
   const [tiktok, setTiktok] = useState<TikTokUiStatus | null>(null);
   const [connectNote, setConnectNote] = useState<string | null>(null);
 
@@ -223,6 +224,36 @@ function Streams() {
                 className="mt-2 w-full rounded-2xl border border-zinc-300 bg-white py-3 text-sm font-medium text-zinc-800"
               >
                 {copied ? "Copied" : "Copy OBS overlay URL"}
+              </button>
+              <button
+                type="button"
+                onClick={async () => {
+                  if (!user) return;
+                  try {
+                    const token = await user.getIdToken();
+                    const res = await fetch("/api/streamer/link", {
+                      headers: { Authorization: `Bearer ${token}` },
+                    });
+                    const data = (await res.json()) as {
+                      url?: string | null;
+                      configured?: boolean;
+                    };
+                    if (!data.configured || !data.url) {
+                      setError(
+                        "Set STREAMER_KEY in Vercel, redeploy, then copy again.",
+                      );
+                      return;
+                    }
+                    await navigator.clipboard.writeText(data.url);
+                    setStreamerCopied(true);
+                    window.setTimeout(() => setStreamerCopied(false), 1500);
+                  } catch {
+                    setError("Couldn't copy streamer link.");
+                  }
+                }}
+                className="mt-2 w-full rounded-2xl border border-zinc-300 bg-white py-3 text-sm font-medium text-zinc-800"
+              >
+                {streamerCopied ? "Copied" : "Copy streamer cost link"}
               </button>
               <button
                 type="button"

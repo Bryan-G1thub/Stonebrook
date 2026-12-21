@@ -318,7 +318,43 @@ async function writeStream(stream: BreakStream) {
     },
     { merge: true },
   );
-  await publishOverlay(stream.status === "live" ? stream : null);
+  await publishOverlay(
+    stream.status === "live" && !isTrashed(stream) ? stream : null,
+  );
+}
+
+export async function setRoundBreakCost(
+  streamId: string,
+  roundId: string,
+  amount: number,
+) {
+  const stream = await getStream(streamId);
+  if (!stream) return null;
+  const safe = Math.max(0, Number(amount) || 0);
+  stream.rounds = stream.rounds.map((round) => {
+    if (round.id !== roundId) return round;
+    const costs = round.costs.slice();
+    const existing = costs.find(
+      (line) => line.name === "Break cost" && !line.preset,
+    );
+    if (existing) {
+      return {
+        ...round,
+        costs: costs.map((line) =>
+          line.id === existing.id ? { ...line, amount: safe } : line,
+        ),
+      };
+    }
+    return {
+      ...round,
+      costs: [
+        ...costs,
+        { id: newId(), name: "Break cost", amount: safe, preset: false },
+      ],
+    };
+  });
+  await writeStream(stream);
+  return stream;
 }
 
 export async function startStream(name: string) {

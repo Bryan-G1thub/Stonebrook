@@ -64,6 +64,15 @@ function parseOrder(raw: Record<string, unknown>): StreamOrder | null {
     manual: !!raw.manual,
     raw_status: typeof raw.raw_status === "string" ? raw.raw_status : undefined,
     parts,
+    breakNumber:
+      typeof raw.breakNumber === "number"
+        ? raw.breakNumber
+        : raw.breakNumber == null
+          ? null
+          : Number(raw.breakNumber) || null,
+    productName: typeof raw.productName === "string" ? raw.productName : null,
+    productId: typeof raw.productId === "string" ? raw.productId : null,
+    duplicate: !!raw.duplicate,
   };
 }
 
@@ -91,6 +100,16 @@ function parseRound(raw: Record<string, unknown>): Round | null {
     packs: typeof raw.packs === "number" ? raw.packs : Number(raw.packs) || 0,
     ppp: typeof raw.ppp === "number" ? raw.ppp : Number(raw.ppp) || 0,
     costs,
+    breakNumber:
+      typeof raw.breakNumber === "number"
+        ? raw.breakNumber
+        : raw.breakNumber == null
+          ? null
+          : Number(raw.breakNumber) || null,
+    productId: typeof raw.productId === "string" ? raw.productId : null,
+    duplicate: !!raw.duplicate,
+    duplicateNote:
+      typeof raw.duplicateNote === "string" ? raw.duplicateNote : null,
   };
 }
 

@@ -1,9 +1,12 @@
 import { createHmac } from "crypto";
+import { breakLabel, parseBreakNumber } from "@/dash/breakNumber";
 import type { BreakStream, Round, StreamOrder } from "@/dash/streamTypes";
+import { makePresetCosts, newId } from "@/dash/streamParse";
 import { tiktokConfig } from "./config";
 import type {
   IngestOrder,
   OrderParts,
+  TikTokLineItem,
   TikTokRawOrder,
   TikTokTokens,
 } from "./types";
@@ -231,15 +234,99 @@ export function roundFor(rounds: Round[], created: number) {
   return current?.id || "";
 }
 
+function lineItemText(items: TikTokLineItem[] | undefined) {
+  if (!items?.length) return "";
+  return items
+    .map((item) =>
+      [item.product_name, item.sku_name, item.seller_sku]
+        .filter(Boolean)
+        .join(" "),
+    )
+    .join(" · ");
+}
+
+function primaryLineItem(items: TikTokLineItem[] | undefined) {
+  return items?.[0] || null;
+}
+
+function ensureBreakRound(
+  rounds: Round[],
+  breakNumber: number,
+  created: number,
+  productId: string | null,
+): { rounds: Round[]; round: Round; duplicate: boolean; note: string | null } {
+  const existing = rounds.find((round) => round.breakNumber === breakNumber);
+  if (!existing) {
+    const round: Round = {
+      id: newId(),
+      name: breakLabel(breakNumber),
+      start: created,
+      packs: 0,
+      ppp: 0,
+      costs: makePresetCosts(),
+      breakNumber,
+      productId,
+      duplicate: false,
+      duplicateNote: null,
+    };
+    return { rounds: [...rounds, round], round, duplicate: false, note: null };
+  }
+
+  if (
+    productId &&
+    existing.productId &&
+    productId !== existing.productId
+  ) {
+    const note = `Break ${breakLabel(breakNumber)} reused on a different listing — check for an accidental duplicate #.`;
+    const round: Round = {
+      ...existing,
+      duplicate: true,
+      duplicateNote: note,
+    };
+    return {
+      rounds: rounds.map((item) => (item.id === round.id ? round : item)),
+      round,
+      duplicate: true,
+      note,
+    };
+  }
+
+  if (productId && !existing.productId) {
+    const round: Round = { ...existing, productId };
+    return {
+      rounds: rounds.map((item) => (item.id === round.id ? round : item)),
+      round,
+      duplicate: !!existing.duplicate,
+      note: existing.duplicateNote || null,
+    };
+  }
+
+  return {
+    rounds,
+    round: existing,
+    duplicate: !!existing.duplicate,
+    note: existing.duplicateNote || null,
+  };
+}
+
 export function ingestOrders(
   stream: BreakStream,
   list: TikTokRawOrder[],
-): { orders: Record<string, IngestOrder>; changed: boolean } {
+): {
+  orders: Record<string, IngestOrder>;
+  rounds: Round[];
+  changed: boolean;
+} {
   const cfg = tiktokConfig();
   const orders: Record<string, IngestOrder> = { ...stream.orders };
+  let rounds = stream.rounds.slice();
   let changed = false;
 
-  for (const raw of list) {
+  const sorted = list.slice().sort((a, b) => {
+    return (a.create_time || 0) - (b.create_time || 0);
+  });
+
+  for (const raw of sorted) {
     const pay = (raw.payment || {}) as Record<string, unknown>;
     const amount = r2(
       parseFloat(
@@ -253,8 +340,23 @@ export function ingestOrders(
       raw.recipient_address?.name ||
       raw.buyer_email ||
       ("buyer " + String(raw.user_id || "").slice(-4));
+    const line = primaryLineItem(raw.line_items);
+    const productName = lineItemText(raw.line_items) || null;
+    const productId = line?.product_id != null ? String(line.product_id) : null;
+    const breakNumber = parseBreakNumber(productName || "");
     const existing = orders[raw.id];
     const partsJson = JSON.stringify(parts);
+
+    let roundId = existing?.roundId || roundFor(rounds, created);
+    let duplicate = existing?.duplicate === true;
+
+    if (breakNumber != null) {
+      const ensured = ensureBreakRound(rounds, breakNumber, created, productId);
+      rounds = ensured.rounds;
+      roundId = ensured.round.id;
+      duplicate = ensured.duplicate;
+      if (ensured.note) changed = true;
+    }
 
     if (!existing) {
       orders[raw.id] = {
@@ -264,27 +366,80 @@ export function ingestOrders(
         status,
         raw_status: raw.status,
         created,
-        roundId: roundFor(stream.rounds, created),
+        roundId,
         parts,
+        breakNumber,
+        productName,
+        productId,
+        duplicate,
       };
       changed = true;
-    } else if (
-      existing.status !== status ||
-      existing.amount !== amount ||
-      JSON.stringify(existing.parts) !== partsJson
-    ) {
-      orders[raw.id] = {
+    } else {
+      const next: IngestOrder = {
         ...existing,
         status,
         raw_status: raw.status,
         amount,
         parts,
+        breakNumber: breakNumber ?? existing.breakNumber,
+        productName: productName ?? existing.productName,
+        productId: productId ?? existing.productId,
+        roundId: breakNumber != null ? roundId : existing.roundId,
+        duplicate: duplicate || existing.duplicate,
       };
-      changed = true;
+      if (
+        existing.status !== next.status ||
+        existing.amount !== next.amount ||
+        existing.roundId !== next.roundId ||
+        existing.breakNumber !== next.breakNumber ||
+        existing.productName !== next.productName ||
+        existing.productId !== next.productId ||
+        !!existing.duplicate !== !!next.duplicate ||
+        JSON.stringify(existing.parts) !== partsJson
+      ) {
+        orders[raw.id] = next;
+        changed = true;
+      }
     }
   }
 
-  return { orders, changed };
+  // Flag break numbers that reappear after a later number was already used.
+  const seen = new Map<number, string>(); // breakNumber -> first productId
+  const chronological = Object.values(orders).sort((a, b) => a.created - b.created);
+  let maxBreak = 0;
+  for (const order of chronological) {
+    const breakNumber = order.breakNumber;
+    if (breakNumber == null) continue;
+    if (breakNumber > maxBreak) maxBreak = breakNumber;
+    const prior = seen.get(breakNumber);
+    if (!prior) {
+      if (order.productId) seen.set(breakNumber, order.productId);
+      continue;
+    }
+    if (
+      order.productId &&
+      prior !== order.productId &&
+      breakNumber < maxBreak
+    ) {
+      if (!order.duplicate) {
+        orders[order.id] = { ...order, duplicate: true };
+        changed = true;
+      }
+      rounds = rounds.map((round) =>
+        round.breakNumber === breakNumber
+          ? {
+              ...round,
+              duplicate: true,
+              duplicateNote:
+                round.duplicateNote ||
+                `Break ${breakLabel(breakNumber)} showed up again after higher numbers — possible accidental reuse.`,
+            }
+          : round,
+      );
+    }
+  }
+
+  return { orders, rounds, changed };
 }
 
 export function authorizeUrl(state: string) {

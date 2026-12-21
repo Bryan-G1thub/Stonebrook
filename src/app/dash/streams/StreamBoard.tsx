@@ -265,6 +265,15 @@ export default function StreamBoard({ streamId }: { streamId: string }) {
           </p>
         )}
 
+        {(activeRound.duplicate ||
+          summary.rounds.some((round) => round.duplicate)) && (
+          <p className="mt-4 rounded-xl bg-amber-50 px-4 py-3 text-sm text-amber-900">
+            {activeRound.duplicateNote ||
+              summary.rounds.find((round) => round.duplicate)?.duplicateNote ||
+              "A break # looks reused — check the TikTok listing titles."}
+          </p>
+        )}
+
         <section className="mt-5 rounded-2xl border border-zinc-200 bg-white p-4 sm:p-5">
           <div className="flex flex-wrap items-end justify-between gap-4">
             <div>
@@ -279,7 +288,9 @@ export default function StreamBoard({ streamId }: { streamId: string }) {
             </div>
             <div>
               <p className="text-xs text-zinc-400 uppercase tracking-wide">
-                {lastRound.name}
+                {lastRound.breakNumber != null
+                  ? `Break #${lastRound.breakNumber}`
+                  : lastRound.name}
               </p>
               <p
                 className={`text-3xl font-semibold tabular-nums ${
@@ -507,9 +518,19 @@ export default function StreamBoard({ streamId }: { streamId: string }) {
                       className="flex flex-wrap items-center gap-2 rounded-xl bg-zinc-50 px-3 py-2 text-sm"
                     >
                       <span className="min-w-0 flex-1 truncate">
-                        {order.buyer}
+                        {order.breakNumber != null ? (
+                          <span className="mr-1 font-medium tabular-nums text-zinc-500">
+                            #{order.breakNumber}
+                          </span>
+                        ) : null}
+                        {order.productName || order.buyer}
                         {order.manual ? (
                           <span className="text-zinc-400"> · manual</span>
+                        ) : null}
+                        {order.duplicate ? (
+                          <span className="ml-1 text-[10px] font-medium uppercase text-amber-700">
+                            Dup #
+                          </span>
                         ) : null}
                       </span>
                       <span
@@ -607,7 +628,10 @@ export default function StreamBoard({ streamId }: { streamId: string }) {
           </section>
 
           <section className="rounded-2xl border border-zinc-200 bg-white p-4 sm:p-5">
-            <h2 className="text-lg font-semibold">Rounds</h2>
+            <h2 className="text-lg font-semibold">Breaks</h2>
+            <p className="mt-1 text-xs text-zinc-400">
+              Auto from listing # — skips are fine; reused #s get flagged.
+            </p>
             <ul className="mt-3 space-y-2">
               {[...summary.rounds].reverse().map((round) => (
                 <li key={round.id}>
@@ -625,7 +649,22 @@ export default function StreamBoard({ streamId }: { streamId: string }) {
                     }`}
                   >
                     <div className="min-w-0 flex-1">
-                      <p className="font-medium">{round.name}</p>
+                      <p className="font-medium">
+                        {round.breakNumber != null
+                          ? `#${round.breakNumber}`
+                          : round.name}
+                        {round.duplicate ? (
+                          <span
+                            className={`ml-2 text-[10px] font-medium uppercase ${
+                              round.id === activeRound.id
+                                ? "text-amber-300"
+                                : "text-amber-700"
+                            }`}
+                          >
+                            Dup #
+                          </span>
+                        ) : null}
+                      </p>
                       <p
                         className={`text-xs ${
                           round.id === activeRound.id

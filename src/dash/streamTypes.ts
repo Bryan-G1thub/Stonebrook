@@ -12,6 +12,13 @@ export type Round = {
   packs: number;
   ppp: number;
   costs: CostLine[];
+  /** Parsed from TikTok listing titles like CHARACTER BREAK #333. */
+  breakNumber?: number | null;
+  /** First TikTok product_id seen for this break number. */
+  productId?: string | null;
+  /** Same # used again (new listing / reused number) — needs a human look. */
+  duplicate?: boolean;
+  duplicateNote?: string | null;
 };
 
 export type OrderStatus = "paid" | "pending" | "failed";
@@ -32,6 +39,11 @@ export type StreamOrder = {
   manual?: boolean;
   raw_status?: string;
   parts?: OrderParts;
+  breakNumber?: number | null;
+  productName?: string | null;
+  productId?: string | null;
+  /** Order landed on a break # that was already used with a different listing. */
+  duplicate?: boolean;
 };
 
 export type BreakStream = {

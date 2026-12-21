@@ -16,6 +16,14 @@ export type OrderParts = {
   flag: boolean;
 };
 
+export type TikTokLineItem = {
+  id?: string;
+  product_id?: string | number;
+  product_name?: string;
+  sku_name?: string;
+  seller_sku?: string;
+};
+
 export type TikTokRawOrder = {
   id: string;
   status?: string;
@@ -24,6 +32,7 @@ export type TikTokRawOrder = {
   buyer_email?: string;
   recipient_address?: { name?: string };
   payment?: Record<string, unknown>;
+  line_items?: TikTokLineItem[];
 };
 
 export type IngestOrder = StreamOrder & {
