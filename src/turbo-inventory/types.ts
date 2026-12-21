@@ -2,6 +2,8 @@ export type Product = {
   barcode: string;
   name: string;
   updatedAt: string;
+  /** TCGPlayer CDN thumbnail, when we could match the name. */
+  imageUrl?: string | null;
 };
 
 export type Lot = {

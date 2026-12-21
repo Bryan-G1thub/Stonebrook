@@ -145,11 +145,15 @@ export default function SourcingApp() {
     const stocked = database.lots.filter((lot) => lot.remaining > 0);
     const barcodes = new Set(stocked.map((lot) => lot.barcode));
     return [...barcodes]
-      .map((code) => ({
-        barcode: code,
-        name: database.products.find((product) => product.barcode === code)?.name || code,
-        lots: stocked.filter((lot) => lot.barcode === code),
-      }))
+      .map((code) => {
+        const product = database.products.find((entry) => entry.barcode === code);
+        return {
+          barcode: code,
+          name: product?.name || code,
+          imageUrl: product?.imageUrl || null,
+          lots: stocked.filter((lot) => lot.barcode === code),
+        };
+      })
       .sort((a, b) => {
         const aLatest = newestFirst(a.lots)[0]?.createdAt ?? "";
         const bLatest = newestFirst(b.lots)[0]?.createdAt ?? "";
@@ -213,9 +217,36 @@ export default function SourcingApp() {
   const renameProduct = (code: string, name: string) => {
     update((current) => ({
       ...current,
-      products: upsertProduct(current.products, code, name),
+      products: upsertProduct(current.products, code, name, null),
     }));
   };
+
+  const setProductImage = useCallback(
+    (code: string, imageUrl: string | null) => {
+      update((current) => {
+        const existing = current.products.find(
+          (product) => product.barcode === code,
+        );
+        if (!existing) {
+          return {
+            ...current,
+            products: upsertProduct(current.products, code, code, imageUrl),
+          };
+        }
+        if ((existing.imageUrl || null) === imageUrl) return current;
+        return {
+          ...current,
+          products: upsertProduct(
+            current.products,
+            code,
+            existing.name,
+            imageUrl,
+          ),
+        };
+      });
+    },
+    [update],
+  );
 
   const removeLot = (lot: Lot) => {
     if (database.sales.some((sale) => sale.lotId === lot.id)) return;
@@ -500,8 +531,10 @@ export default function SourcingApp() {
                 key={product.barcode}
                 barcode={product.barcode}
                 name={product.name}
+                imageUrl={product.imageUrl}
                 lots={product.lots}
                 onRename={(name) => renameProduct(product.barcode, name)}
+                onImage={(url) => setProductImage(product.barcode, url)}
                 onRemove={removeLot}
                 onUpdateCost={updateLotCost}
                 canRemove={(lotId) => !database.sales.some((sale) => sale.lotId === lotId)}
@@ -654,13 +687,15 @@ function ReceiptForm({
 }) {
   const [name, setName] = useState(knownName);
   const [quantity, setQuantity] = useState("1");
+  const [eachPaid, setEachPaid] = useState("");
   const [totalPaid, setTotalPaid] = useState("");
+  const [priceMode, setPriceMode] = useState<"each" | "total">("each");
   const [lookup, setLookup] = useState<"saved" | "loading" | "found" | "missing">(
     knownName ? "saved" : "loading",
   );
   const [error, setError] = useState("");
   const nameTouched = useRef(false);
-  const totalRef = useRef<HTMLInputElement>(null);
+  const priceRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     if (knownName) return;
@@ -686,17 +721,38 @@ function ReceiptForm({
   }, [barcode, knownName]);
 
   useEffect(() => {
-    if (lookup === "found" || lookup === "saved") totalRef.current?.focus();
+    if (lookup === "found" || lookup === "saved") priceRef.current?.focus();
   }, [lookup]);
 
   const parsedQuantity = parseQuantity(quantity);
-  const parsedCents = parseDollarsToCents(totalPaid);
-  const eachCents =
-    parsedQuantity != null && parsedCents != null
-      ? Math.round(parsedCents / parsedQuantity)
-      : null;
-  const exactSplit =
-    parsedQuantity != null && parsedCents != null && parsedCents % parsedQuantity === 0;
+  const eachCents = parseDollarsToCents(eachPaid);
+  const totalCents = parseDollarsToCents(totalPaid);
+  const resolvedTotal =
+    priceMode === "each" && parsedQuantity != null && eachCents != null
+      ? parsedQuantity * eachCents
+      : totalCents;
+  const resolvedEach =
+    priceMode === "total" && parsedQuantity != null && totalCents != null
+      ? Math.round(totalCents / parsedQuantity)
+      : eachCents;
+
+  const syncFromEach = (nextEach: string, qty = parsedQuantity) => {
+    setEachPaid(nextEach);
+    setPriceMode("each");
+    const cents = parseDollarsToCents(nextEach);
+    if (qty != null && cents != null) {
+      setTotalPaid((cents * qty / 100).toFixed(2));
+    }
+  };
+
+  const syncFromTotal = (nextTotal: string, qty = parsedQuantity) => {
+    setTotalPaid(nextTotal);
+    setPriceMode("total");
+    const cents = parseDollarsToCents(nextTotal);
+    if (qty != null && cents != null && qty > 0) {
+      setEachPaid((cents / qty / 100).toFixed(2));
+    }
+  };
 
   const submit = (event: React.FormEvent) => {
     event.preventDefault();
@@ -709,11 +765,15 @@ function ReceiptForm({
       setError("Quantity has to be at least 1.");
       return;
     }
-    if (parsedCents == null) {
-      setError("Enter the total you paid, like 140 or 140.00.");
+    if (resolvedTotal == null) {
+      setError(
+        priceMode === "each"
+          ? "Enter the price each, like 110."
+          : "Enter the total you paid, like 440.",
+      );
       return;
     }
-    onSave({ name: nextName, quantity: parsedQuantity, totalCostCents: parsedCents });
+    onSave({ name: nextName, quantity: parsedQuantity, totalCostCents: resolvedTotal });
   };
 
   return (
@@ -746,10 +806,11 @@ function ReceiptForm({
         />
         <p className="mt-2 text-sm text-zinc-500">
           {lookup === "loading" && "Checking the product catalog..."}
-          {lookup === "found" && "Name is filled in. Enter quantity and what you paid."}
+          {lookup === "found" && "Name is filled in. Enter quantity and price each (or total)."}
           {lookup === "missing" &&
             "This barcode is not in the catalog yet. Type the name once and it will stick for next time."}
-          {lookup === "saved" && "This barcode is already saved. Enter quantity and what you paid."}
+          {lookup === "saved" &&
+            "This barcode is already saved. Enter quantity and price each (or total)."}
         </p>
 
         <div className="mt-5 flex items-center justify-between gap-3 rounded-xl border border-zinc-200 bg-white px-3 py-3">
@@ -779,9 +840,15 @@ function ReceiptForm({
           <div className="mt-1 flex items-center gap-2">
             <button
               type="button"
-              onClick={() =>
-                setQuantity(String(Math.max(1, (parsedQuantity ?? 1) - 1)))
-              }
+              onClick={() => {
+                const next = Math.max(1, (parsedQuantity ?? 1) - 1);
+                setQuantity(String(next));
+                if (priceMode === "each" && eachCents != null) {
+                  setTotalPaid(((eachCents * next) / 100).toFixed(2));
+                } else if (priceMode === "total" && totalCents != null) {
+                  setEachPaid((totalCents / next / 100).toFixed(2));
+                }
+              }}
               className="h-12 w-12 rounded-xl border border-zinc-300 bg-white text-xl"
               aria-label="Decrease quantity"
             >
@@ -791,17 +858,30 @@ function ReceiptForm({
               inputMode="numeric"
               value={quantity}
               onChange={(event) => {
-                setQuantity(event.target.value);
+                const next = event.target.value;
+                setQuantity(next);
                 setError("");
+                const qty = parseQuantity(next);
+                if (priceMode === "each" && eachCents != null && qty != null) {
+                  setTotalPaid(((eachCents * qty) / 100).toFixed(2));
+                } else if (priceMode === "total" && totalCents != null && qty != null) {
+                  setEachPaid((totalCents / qty / 100).toFixed(2));
+                }
               }}
               className="h-12 min-w-0 flex-1 rounded-xl border border-zinc-300 bg-white text-center text-lg tabular-nums outline-none focus:border-zinc-900"
               aria-label="Quantity"
             />
             <button
               type="button"
-              onClick={() =>
-                setQuantity(String(Math.min(100_000, (parsedQuantity ?? 0) + 1)))
-              }
+              onClick={() => {
+                const next = Math.min(100_000, (parsedQuantity ?? 0) + 1);
+                setQuantity(String(next));
+                if (priceMode === "each" && eachCents != null) {
+                  setTotalPaid(((eachCents * next) / 100).toFixed(2));
+                } else if (priceMode === "total" && totalCents != null) {
+                  setEachPaid((totalCents / next / 100).toFixed(2));
+                }
+              }}
               className="h-12 w-12 rounded-xl border border-zinc-300 bg-white text-xl"
               aria-label="Increase quantity"
             >
@@ -810,27 +890,41 @@ function ReceiptForm({
           </div>
         </div>
 
-        <label className="mt-5 block text-sm text-zinc-500" htmlFor="total-paid">
-          Total paid
-        </label>
-        <input
-          id="total-paid"
-          ref={totalRef}
-          inputMode="decimal"
-          value={totalPaid}
-          placeholder="140.00"
-          onChange={(event) => {
-            setTotalPaid(event.target.value);
-            setError("");
-          }}
-          className="mt-1 w-full rounded-xl border border-zinc-300 bg-white px-3 py-3 text-lg tabular-nums outline-none focus:border-zinc-900"
-        />
+        <div className="mt-5 grid grid-cols-2 gap-3">
+          <label className="block text-sm text-zinc-500" htmlFor="each-paid">
+            Price each
+            <input
+              id="each-paid"
+              ref={priceRef}
+              inputMode="decimal"
+              value={eachPaid}
+              placeholder="110.00"
+              onChange={(event) => {
+                syncFromEach(event.target.value);
+                setError("");
+              }}
+              className="mt-1 w-full rounded-xl border border-zinc-300 bg-white px-3 py-3 text-lg tabular-nums outline-none focus:border-zinc-900"
+            />
+          </label>
+          <label className="block text-sm text-zinc-500" htmlFor="total-paid">
+            Total paid
+            <input
+              id="total-paid"
+              inputMode="decimal"
+              value={totalPaid}
+              placeholder="440.00"
+              onChange={(event) => {
+                syncFromTotal(event.target.value);
+                setError("");
+              }}
+              className="mt-1 w-full rounded-xl border border-zinc-300 bg-white px-3 py-3 text-lg tabular-nums outline-none focus:border-zinc-900"
+            />
+          </label>
+        </div>
         <p className="mt-2 text-sm text-zinc-500">
-          {eachCents == null || parsedQuantity == null || parsedCents == null
-            ? "Bought 4 for $140? Set quantity to 4 and total paid to 140."
-            : exactSplit
-              ? `${parsedQuantity} for ${formatCents(parsedCents)} is ${formatCents(eachCents)} each.`
-              : `${parsedQuantity} for ${formatCents(parsedCents)}, about ${formatCents(eachCents)} each.`}
+          {parsedQuantity == null || resolvedTotal == null || resolvedEach == null
+            ? "Example: 4 × $110 each → total $440. Edit either field; the other follows."
+            : `${parsedQuantity} × ${formatCents(resolvedEach)} = ${formatCents(resolvedTotal)}`}
         </p>
 
         {error && <p className="mt-4 text-sm text-red-600">{error}</p>}
@@ -849,21 +943,27 @@ function ReceiptForm({
 function ProductStack({
   barcode,
   name,
+  imageUrl,
   lots,
   onRename,
+  onImage,
   onRemove,
   onUpdateCost,
   canRemove,
 }: {
   barcode: string;
   name: string;
+  imageUrl: string | null;
   lots: Lot[];
   onRename: (name: string) => void;
+  onImage: (imageUrl: string | null) => void;
   onRemove: (lot: Lot) => void;
   onUpdateCost: (lotId: string, quantity: number, totalCostCents: number) => void;
   canRemove: (lotId: string) => boolean;
 }) {
   const [draftName, setDraftName] = useState(name);
+  const [editingName, setEditingName] = useState(false);
+  const [imageBroken, setImageBroken] = useState(false);
   const ordered = newestFirst(lots);
   const bottom = bottomLot(lots, barcode);
   const onHand = unitsOnHand(lots);
@@ -872,23 +972,88 @@ function ProductStack({
     setDraftName(name);
   }, [name]);
 
+  useEffect(() => {
+    setImageBroken(false);
+  }, [imageUrl, name]);
+
+  useEffect(() => {
+    if (imageUrl || !name.trim()) return;
+    let cancelled = false;
+    const controller = new AbortController();
+    fetch(
+      `/api/turbo-inventory/tcg-image?q=${encodeURIComponent(name)}`,
+      { signal: controller.signal },
+    )
+      .then((response) => response.json())
+      .then((data: { imageUrl?: string | null }) => {
+        if (!cancelled && data.imageUrl) onImage(data.imageUrl);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+      controller.abort();
+    };
+    // Re-run when name changes or image is cleared; onImage is stable.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [barcode, name, imageUrl]);
+
+  const commitName = () => {
+    const next = draftName.trim();
+    setEditingName(false);
+    if (!next || next === name) {
+      setDraftName(name);
+      return;
+    }
+    onRename(next);
+  };
+
   return (
     <li className="rounded-2xl border border-zinc-200 bg-white p-4">
-      <GrowingTextarea
-        value={draftName}
-        ariaLabel={`Name for ${barcode}`}
-        onChange={(event) => setDraftName(event.target.value)}
-        onBlur={() => {
-          const next = draftName.trim();
-          if (!next || next === name) {
-            setDraftName(name);
-            return;
-          }
-          onRename(next);
-        }}
-        className="w-full bg-transparent text-lg font-semibold leading-snug outline-none"
-      />
-      <p className="mt-0.5 text-xs text-zinc-400 tabular-nums">{barcode}</p>
+      <div className="flex items-start gap-3">
+        <div className="flex size-16 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-zinc-100">
+          {imageUrl && !imageBroken ? (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img
+              src={imageUrl}
+              alt=""
+              className="size-full object-contain"
+              onError={() => setImageBroken(true)}
+            />
+          ) : (
+            <span className="text-[10px] tracking-wide text-zinc-400 uppercase">
+              No img
+            </span>
+          )}
+        </div>
+        <div className="min-w-0 flex-1">
+          {editingName ? (
+            <GrowingTextarea
+              value={draftName}
+              ariaLabel={`Name for ${barcode}`}
+              focus
+              onChange={(event) => setDraftName(event.target.value)}
+              onBlur={commitName}
+              className="w-full rounded-lg border border-zinc-300 bg-white px-2 py-1.5 text-lg font-semibold leading-snug outline-none focus:border-zinc-900"
+            />
+          ) : (
+            <button
+              type="button"
+              onClick={() => setEditingName(true)}
+              className="w-full text-left text-lg font-semibold leading-snug"
+            >
+              {name}
+            </button>
+          )}
+          <p className="mt-0.5 text-xs text-zinc-400 tabular-nums">{barcode}</p>
+          <button
+            type="button"
+            onClick={() => setEditingName(true)}
+            className="mt-1 text-xs font-medium text-zinc-500 underline"
+          >
+            Edit name
+          </button>
+        </div>
+      </div>
       <p className="mt-3 text-sm text-zinc-600">
         {onHand} on hand
         {bottom
@@ -1227,7 +1392,10 @@ function LotRow({
 }) {
   const [editing, setEditing] = useState(false);
   const [quantity, setQuantity] = useState(String(lot.quantity));
+  const eachDefault = (lot.totalCostCents / lot.quantity / 100).toFixed(2);
+  const [eachPaid, setEachPaid] = useState(eachDefault);
   const [totalPaid, setTotalPaid] = useState((lot.totalCostCents / 100).toFixed(2));
+  const [priceMode, setPriceMode] = useState<"each" | "total">("each");
   const [error, setError] = useState("");
   const canEdit = lot.remaining === lot.quantity;
   const each = Math.round(lot.totalCostCents / lot.quantity);
@@ -1240,9 +1408,14 @@ function LotRow({
 
   const save = () => {
     const nextQuantity = parseQuantity(quantity);
-    const nextCents = parseDollarsToCents(totalPaid);
+    const eachCents = parseDollarsToCents(eachPaid);
+    const totalCents = parseDollarsToCents(totalPaid);
+    const nextCents =
+      priceMode === "each" && nextQuantity != null && eachCents != null
+        ? nextQuantity * eachCents
+        : totalCents;
     if (nextQuantity == null || nextCents == null) {
-      setError("Enter a quantity and the total you paid.");
+      setError("Enter quantity and price each (or total).");
       return;
     }
     onUpdateCost(nextQuantity, nextCents);
@@ -1254,13 +1427,42 @@ function LotRow({
     <li className="rounded-xl bg-zinc-50 px-3 py-3">
       {editing ? (
         <div className="space-y-2">
+          <label className="block text-xs text-zinc-500">
+            Quantity
+            <input
+              value={quantity}
+              inputMode="numeric"
+              onChange={(event) => {
+                const next = event.target.value;
+                setQuantity(next);
+                const qty = parseQuantity(next);
+                const eachCents = parseDollarsToCents(eachPaid);
+                const totalCents = parseDollarsToCents(totalPaid);
+                if (priceMode === "each" && qty != null && eachCents != null) {
+                  setTotalPaid(((eachCents * qty) / 100).toFixed(2));
+                } else if (priceMode === "total" && qty != null && totalCents != null) {
+                  setEachPaid((totalCents / qty / 100).toFixed(2));
+                }
+              }}
+              className="mt-1 w-full rounded-lg border border-zinc-300 bg-white px-2 py-2 text-base"
+            />
+          </label>
           <div className="grid grid-cols-2 gap-2">
             <label className="text-xs text-zinc-500">
-              Quantity
+              Price each
               <input
-                value={quantity}
-                inputMode="numeric"
-                onChange={(event) => setQuantity(event.target.value)}
+                value={eachPaid}
+                inputMode="decimal"
+                onChange={(event) => {
+                  const next = event.target.value;
+                  setEachPaid(next);
+                  setPriceMode("each");
+                  const cents = parseDollarsToCents(next);
+                  const qty = parseQuantity(quantity);
+                  if (qty != null && cents != null) {
+                    setTotalPaid(((cents * qty) / 100).toFixed(2));
+                  }
+                }}
                 className="mt-1 w-full rounded-lg border border-zinc-300 bg-white px-2 py-2 text-base"
               />
             </label>
@@ -1269,7 +1471,16 @@ function LotRow({
               <input
                 value={totalPaid}
                 inputMode="decimal"
-                onChange={(event) => setTotalPaid(event.target.value)}
+                onChange={(event) => {
+                  const next = event.target.value;
+                  setTotalPaid(next);
+                  setPriceMode("total");
+                  const cents = parseDollarsToCents(next);
+                  const qty = parseQuantity(quantity);
+                  if (qty != null && cents != null) {
+                    setEachPaid((cents / qty / 100).toFixed(2));
+                  }
+                }}
                 className="mt-1 w-full rounded-lg border border-zinc-300 bg-white px-2 py-2 text-base"
               />
             </label>
@@ -1281,6 +1492,10 @@ function LotRow({
               onClick={() => {
                 setEditing(false);
                 setError("");
+                setQuantity(String(lot.quantity));
+                setEachPaid(eachDefault);
+                setTotalPaid((lot.totalCostCents / 100).toFixed(2));
+                setPriceMode("each");
               }}
               className="rounded-lg px-3 py-2 text-sm text-zinc-500"
             >

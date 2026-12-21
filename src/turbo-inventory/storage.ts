@@ -22,12 +22,21 @@ function isBrowser() {
 function isProduct(value: unknown): value is Product {
   if (!value || typeof value !== "object") return false;
   const product = value as Product;
-  return (
-    typeof product.barcode === "string" &&
-    product.barcode.trim().length > 0 &&
-    typeof product.name === "string" &&
-    typeof product.updatedAt === "string"
-  );
+  if (
+    typeof product.barcode !== "string" ||
+    product.barcode.trim().length === 0 ||
+    typeof product.name !== "string" ||
+    typeof product.updatedAt !== "string"
+  ) {
+    return false;
+  }
+  if (
+    product.imageUrl != null &&
+    typeof product.imageUrl !== "string"
+  ) {
+    return false;
+  }
+  return true;
 }
 
 function isSale(value: unknown): value is Sale {
@@ -123,11 +132,34 @@ export function generateId() {
   return crypto.randomUUID();
 }
 
-export function upsertProduct(products: Product[], barcode: string, name: string) {
+export function upsertProduct(
+  products: Product[],
+  barcode: string,
+  name: string,
+  imageUrl?: string | null,
+) {
   const updatedAt = new Date().toISOString();
   const exists = products.some((product) => product.barcode === barcode);
-  if (!exists) return [...products, { barcode, name, updatedAt }];
-  return products.map((product) =>
-    product.barcode === barcode ? { ...product, name, updatedAt } : product,
-  );
+  if (!exists) {
+    return [
+      ...products,
+      {
+        barcode,
+        name,
+        updatedAt,
+        ...(imageUrl ? { imageUrl } : {}),
+      },
+    ];
+  }
+  return products.map((product) => {
+    if (product.barcode !== barcode) return product;
+    return {
+      ...product,
+      name,
+      updatedAt,
+      ...(imageUrl !== undefined
+        ? { imageUrl: imageUrl || null }
+        : {}),
+    };
+  });
 }
