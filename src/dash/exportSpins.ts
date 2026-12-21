@@ -19,6 +19,17 @@ function breakLabelForOrder(
   return round?.name || "";
 }
 
+function formatSpinTime(ms: number) {
+  if (!ms || !Number.isFinite(ms)) return "";
+  const d = new Date(ms);
+  // Local time, Excel-friendly, sortable within a day.
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return (
+    `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ` +
+    `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`
+  );
+}
+
 /** Paid spins, oldest → newest, with 1-based spin index. */
 export function spinsForExport(
   orders: StreamOrder[],
@@ -28,14 +39,18 @@ export function spinsForExport(
   return orders
     .filter((order) => countsAsSpin(order))
     .slice()
-    .sort((a, b) => a.created - b.created)
-    .map((order, index) => {
+    .sort((a, b) => a.created - b.created || a.id.localeCompare(b.id))
+    .map((order) => {
       const salePrice = Math.round(Number(order.amount) * 100) / 100;
       return {
-        spin: index + 1,
         breakLabel: breakLabelForOrder(order, map),
         name: (order.productName || order.buyer || "").trim(),
         salePrice,
+        time: formatSpinTime(order.created),
+        created: order.created,
+        orderId: order.id,
+        buyer: order.buyer || "",
+        source: order.manual ? "manual" : "tiktok",
       };
     })
     // Guard: never ship $0 rows (tiny amounts that round down, etc.).
@@ -55,17 +70,27 @@ export function spinsToCsv(
   roundsById?: Map<string, { breakNumber?: number | null; name: string }>,
 ) {
   const rows = spinsForExport(orders, roundsById);
-  const total = Math.round(
-    rows.reduce((sum, row) => sum + row.salePrice, 0) * 100,
-  ) / 100;
+  const total =
+    Math.round(rows.reduce((sum, row) => sum + row.salePrice, 0) * 100) / 100;
   const lines = [
-    ["Spin", "Break", "Name", "Sale price"].map(csvCell).join(","),
+    ["Spin", "Time", "Break", "Name", "Sale price", "Buyer", "Source", "Order ID"]
+      .map(csvCell)
+      .join(","),
     ...rows.map((row) =>
-      [row.spin, row.breakLabel, row.name, row.salePrice]
+      [
+        row.spin,
+        row.time,
+        row.breakLabel,
+        row.name,
+        row.salePrice,
+        row.buyer,
+        row.source,
+        row.orderId,
+      ]
         .map(csvCell)
         .join(","),
     ),
-    ["", "", "TOTAL", total].map(csvCell).join(","),
+    ["", "", "", "TOTAL", total, "", "", ""].map(csvCell).join(","),
   ];
   // BOM so Excel keeps emoji / UTF-8 names intact.
   return `\uFEFF${lines.join("\r\n")}\r\n`;
