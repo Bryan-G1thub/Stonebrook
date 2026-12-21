@@ -326,27 +326,23 @@ export default function StreamBoard({ streamId }: { streamId: string }) {
         <section className="mt-5 rounded-2xl border border-zinc-200 bg-white p-4 sm:p-5">
           <div className="flex flex-wrap items-end justify-between gap-4">
             <div>
-              <p className="text-xs text-zinc-400 uppercase tracking-wide">Net</p>
-              <p
-                className={`text-4xl font-semibold tabular-nums tracking-tight ${
-                  summary.totals.net >= 0 ? "text-emerald-600" : "text-red-600"
-                }`}
-              >
-                {money(summary.totals.net)}
+              <p className="text-xs text-zinc-400 uppercase tracking-wide">
+                Sales (paid)
+              </p>
+              <p className="text-4xl font-semibold tabular-nums tracking-tight text-zinc-900">
+                {money(summary.totals.rev)}
               </p>
             </div>
             <div>
               <p className="text-xs text-zinc-400 uppercase tracking-wide">
-                {lastRound.breakNumber != null
-                  ? `Break #${lastRound.breakNumber}`
-                  : lastRound.name}
+                Net after fees + cost
               </p>
               <p
                 className={`text-3xl font-semibold tabular-nums ${
-                  lastRound.net >= 0 ? "text-emerald-600" : "text-red-600"
+                  summary.totals.net >= 0 ? "text-emerald-600" : "text-red-600"
                 }`}
               >
-                {money(lastRound.net)}
+                {money(summary.totals.net)}
               </p>
             </div>
             <label className="text-sm text-zinc-500">
@@ -364,9 +360,8 @@ export default function StreamBoard({ streamId }: { streamId: string }) {
               />
             </label>
           </div>
-          <div className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-5">
+          <div className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-4">
             {[
-              ["Paid", money(summary.totals.rev)],
               ["Pending", money(summary.totals.pending)],
               ["Pack cost", money(summary.totals.cost)],
               ["Fees", money(summary.totals.fee)],
@@ -383,73 +378,90 @@ export default function StreamBoard({ streamId }: { streamId: string }) {
               </div>
             ))}
           </div>
+
+          <div className="mt-4 border-t border-zinc-100 pt-4">
+            <p className="text-xs font-medium tracking-wide text-zinc-400 uppercase">
+              Pack $/each — all breaks
+            </p>
+            <p className="mt-1 text-xs text-zinc-500">
+              Universal prices. Streamer enters qty per break; cost = qty × these.
+            </p>
+            <div className="mt-3 grid gap-2 sm:grid-cols-2">
+              {PRESET_COSTS.map((name) => (
+                <label
+                  key={name}
+                  className="flex items-center gap-3 text-sm text-zinc-700"
+                >
+                  <span className="min-w-0 flex-1 truncate">{name}</span>
+                  <input
+                    type="number"
+                    inputMode="decimal"
+                    disabled={!live}
+                    defaultValue={stream.packPrices?.[name] || ""}
+                    key={`price-${name}-${stream.packPrices?.[name] ?? 0}`}
+                    onBlur={(event) =>
+                      void updatePackPrice(
+                        stream.id,
+                        name,
+                        Number(event.target.value),
+                      )
+                    }
+                    className="w-20 rounded-lg border border-zinc-300 bg-white px-2 py-1.5 text-right text-sm outline-none focus:border-zinc-900 disabled:bg-zinc-100"
+                    placeholder="0"
+                  />
+                </label>
+              ))}
+            </div>
+          </div>
         </section>
 
         <div className="mt-4 grid gap-4 lg:grid-cols-[1.3fr_1fr]">
           <section className="rounded-2xl border border-zinc-200 bg-white p-4 sm:p-5">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <h2 className="text-lg font-semibold">
-                {activeRound.breakNumber != null
-                  ? `#${activeRound.breakNumber}`
-                  : activeRound.name}
-                {activeRound.id === lastRound.id ? " · live" : ""}
-              </h2>
-              <p
-                className={`text-2xl font-semibold tabular-nums ${
-                  activeRound.net >= 0 ? "text-emerald-600" : "text-red-600"
-                }`}
-              >
-                {money(activeRound.net)}
-              </p>
-            </div>
-
-            <p className="mt-3 text-sm text-zinc-500">
-              Cost {money(activeRound.cost)} · paid {money(activeRound.rev)} ·{" "}
-              {activeRound.n} paid
-              {activeRound.pending
-                ? ` · ${money(activeRound.pending)} pending`
-                : ""}
-              {activeRound.fail ? ` · ${money(activeRound.fail)} failed` : ""}
-            </p>
-
-            <div className="mt-4 rounded-xl bg-zinc-50 px-3 py-3">
-              <p className="text-xs font-medium tracking-wide text-zinc-400 uppercase">
-                Pack $/each (all breaks)
-              </p>
-              <p className="mt-1 text-xs text-zinc-500">
-                One price each — streamer qty × these = break cost.
-              </p>
-              <div className="mt-3 space-y-2">
-                {PRESET_COSTS.map((name) => (
-                  <label
-                    key={name}
-                    className="flex items-center gap-3 text-sm text-zinc-700"
-                  >
-                    <span className="min-w-0 flex-1 truncate">{name}</span>
-                    <input
-                      type="number"
-                      inputMode="decimal"
-                      disabled={!live}
-                      defaultValue={stream.packPrices?.[name] || ""}
-                      key={`price-${name}-${stream.packPrices?.[name] ?? 0}`}
-                      onBlur={(event) =>
-                        void updatePackPrice(
-                          stream.id,
-                          name,
-                          Number(event.target.value),
-                        )
-                      }
-                      className="w-20 rounded-lg border border-zinc-300 bg-white px-2 py-1.5 text-right text-sm outline-none focus:border-zinc-900 disabled:bg-zinc-100"
-                      placeholder="0"
-                    />
-                  </label>
-                ))}
+            <div className="flex flex-wrap items-start justify-between gap-2">
+              <div>
+                <h2 className="text-lg font-semibold">
+                  {activeRound.breakNumber != null
+                    ? `#${activeRound.breakNumber}`
+                    : activeRound.name}
+                  {activeRound.id === lastRound.id ? " · live" : ""}
+                </h2>
+                <p className="mt-1 text-sm text-zinc-500">
+                  {activeRound.n} paid spins
+                  {activeRound.pending
+                    ? ` · ${money(activeRound.pending)} pending`
+                    : ""}
+                  {activeRound.fail
+                    ? ` · ${money(activeRound.fail)} failed`
+                    : ""}
+                </p>
+              </div>
+              <div className="text-right">
+                <p className="text-[11px] tracking-wide text-zinc-400 uppercase">
+                  Sales
+                </p>
+                <p className="text-2xl font-semibold tabular-nums text-zinc-900">
+                  {money(activeRound.rev)}
+                </p>
+                <p className="mt-1 text-[11px] tracking-wide text-zinc-400 uppercase">
+                  Net
+                </p>
+                <p
+                  className={`text-lg font-semibold tabular-nums ${
+                    activeRound.net >= 0 ? "text-emerald-600" : "text-red-600"
+                  }`}
+                >
+                  {money(activeRound.net)}
+                  <span className="ml-1 text-xs font-normal text-zinc-400">
+                    (after {money(activeRound.fee)} fees · {money(activeRound.cost)}{" "}
+                    cost)
+                  </span>
+                </p>
               </div>
             </div>
 
             <div className="mt-4 space-y-2">
               <div className="flex items-center gap-2 text-[11px] tracking-wide text-zinc-400 uppercase">
-                <span className="min-w-0 flex-1">This break</span>
+                <span className="min-w-0 flex-1">Streamer qty → cost</span>
                 <span className="w-14 text-right">Qty</span>
                 <span className="w-16 text-right">Total</span>
                 <span className="w-6" aria-hidden />
@@ -780,21 +792,30 @@ export default function StreamBoard({ streamId }: { streamId: string }) {
                         {round.giveaways.length
                           ? ` · ${round.giveaways.length} giveaway`
                           : ""}
+                        {" · "}
+                        net {money(round.net)}
                       </p>
                     </div>
-                    <span
-                      className={`shrink-0 font-semibold tabular-nums ${
-                        round.id === activeRound.id
-                          ? round.net >= 0
-                            ? "text-emerald-300"
-                            : "text-red-300"
-                          : round.net >= 0
-                            ? "text-emerald-600"
-                            : "text-red-600"
-                      }`}
-                    >
-                      {money(round.net)}
-                    </span>
+                    <div className="shrink-0 text-right">
+                      <p
+                        className={`text-[10px] uppercase tracking-wide ${
+                          round.id === activeRound.id
+                            ? "text-white/50"
+                            : "text-zinc-400"
+                        }`}
+                      >
+                        Sales
+                      </p>
+                      <p
+                        className={`font-semibold tabular-nums ${
+                          round.id === activeRound.id
+                            ? "text-white"
+                            : "text-zinc-900"
+                        }`}
+                      >
+                        {money(round.rev)}
+                      </p>
+                    </div>
                   </button>
                 </li>
               ))}

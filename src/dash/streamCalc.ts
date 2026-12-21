@@ -25,11 +25,14 @@ export function roundCost(
   round: Round,
   packPrices?: Record<string, number>,
 ) {
-  const extra = (round.costs || []).reduce(
-    (sum, line) => sum + costLineTotal(line, packPrices),
-    0,
+  // Cost is only pack/promo lines (streamer qty × stream $/each) + other costs.
+  // Legacy packs × ppp is ignored so old per-round pack counts don't ghost P/L.
+  return r2(
+    (round.costs || []).reduce(
+      (sum, line) => sum + costLineTotal(line, packPrices),
+      0,
+    ),
   );
-  return r2(round.packs * round.ppp + extra);
 }
 
 export function summarizeStream(stream: BreakStream): StreamSummary {

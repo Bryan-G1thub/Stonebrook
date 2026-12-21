@@ -513,6 +513,9 @@ export async function updatePackPrice(
   };
   stream.rounds = stream.rounds.map((round) => ({
     ...round,
+    // Clear legacy packs × $/pack so only universal prices drive cost.
+    packs: 0,
+    ppp: 0,
     costs: applyPackPricesToCosts(round.costs, stream.packPrices),
   }));
   await writeStream(stream);
