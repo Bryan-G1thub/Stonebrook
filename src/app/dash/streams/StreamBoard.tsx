@@ -24,6 +24,7 @@ import {
   watchTikTokStatus,
   type TikTokUiStatus,
 } from "@/dash/streams";
+import { downloadSpinsCsv } from "@/dash/exportSpins";
 import { SPINS_PER_BREAK } from "@/dash/orderKind";
 import { PRESET_COSTS, type BreakStream } from "@/dash/streamTypes";
 
@@ -571,18 +572,37 @@ export default function StreamBoard({ streamId }: { streamId: string }) {
             </div>
 
             <div className="mt-5 border-t border-zinc-100 pt-3">
-              <div className="flex items-baseline justify-between gap-2">
-                <p className="text-xs font-medium tracking-wide text-zinc-400 uppercase">
-                  Spins
-                </p>
-                <p className="text-sm font-semibold tabular-nums text-zinc-800">
-                  {activeRound.n} / {SPINS_PER_BREAK}
-                  {activeRound.zeroN > 0 ? (
-                    <span className="ml-2 text-xs font-medium text-zinc-400">
-                      · {activeRound.zeroN} × $0
-                    </span>
-                  ) : null}
-                </p>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-baseline gap-3">
+                  <p className="text-xs font-medium tracking-wide text-zinc-400 uppercase">
+                    Spins
+                  </p>
+                  <p className="text-sm font-semibold tabular-nums text-zinc-800">
+                    {activeRound.n} / {SPINS_PER_BREAK}
+                    {activeRound.zeroN > 0 ? (
+                      <span className="ml-2 text-xs font-medium text-zinc-400">
+                        · {activeRound.zeroN} × $0
+                      </span>
+                    ) : null}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  disabled={activeRound.n === 0}
+                  onClick={() => {
+                    const label =
+                      activeRound.breakNumber != null
+                        ? `break-${activeRound.breakNumber}`
+                        : activeRound.name.replace(/\s+/g, "-").toLowerCase();
+                    downloadSpinsCsv(
+                      activeRound.orders,
+                      `${stream.name}-${label}-spins.csv`,
+                    );
+                  }}
+                  className="rounded-lg border border-zinc-300 px-3 py-1.5 text-xs font-medium text-zinc-700 disabled:opacity-40"
+                >
+                  Download Excel
+                </button>
               </div>
               <ul className="mt-2 max-h-72 space-y-2 overflow-auto">
                 {activeRound.orders.length === 0 ? (
