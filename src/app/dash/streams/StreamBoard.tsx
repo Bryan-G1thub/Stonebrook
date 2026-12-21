@@ -12,7 +12,6 @@ import {
   endStream,
   moveOrder,
   newRound,
-  overlayUrl,
   refreshLiveOverlay,
   restoreStream,
   setStreamStart,
@@ -26,6 +25,7 @@ import {
   watchTikTokStatus,
   type TikTokUiStatus,
 } from "@/dash/streams";
+import { SPINS_PER_BREAK } from "@/dash/orderKind";
 import type { BreakStream } from "@/dash/streamTypes";
 
 function toDatetimeLocalValue(ms: number) {
@@ -43,7 +43,6 @@ export default function StreamBoard({ streamId }: { streamId: string }) {
   const [manualAmount, setManualAmount] = useState("");
   const [costName, setCostName] = useState("");
   const [costAmount, setCostAmount] = useState("");
-  const [copied, setCopied] = useState(false);
   const [tiktok, setTiktok] = useState<TikTokUiStatus | null>(null);
   const [catchUpOpen, setCatchUpOpen] = useState(false);
   const [catchUpDraft, setCatchUpDraft] = useState("");
@@ -209,17 +208,6 @@ export default function StreamBoard({ streamId }: { streamId: string }) {
           <div className="flex flex-wrap items-center gap-2">
             {live && (
               <>
-                <button
-                  type="button"
-                  onClick={async () => {
-                    await navigator.clipboard.writeText(overlayUrl());
-                    setCopied(true);
-                    window.setTimeout(() => setCopied(false), 1500);
-                  }}
-                  className="rounded-xl border border-zinc-300 bg-white px-3 py-2 text-sm"
-                >
-                  {copied ? "Copied" : "OBS URL"}
-                </button>
                 <button
                   type="button"
                   disabled={busy}
@@ -577,19 +565,34 @@ export default function StreamBoard({ streamId }: { streamId: string }) {
             </div>
 
             <div className="mt-5 border-t border-zinc-100 pt-3">
-              <p className="text-xs font-medium tracking-wide text-zinc-400 uppercase">
-                Orders
-              </p>
+              <div className="flex items-baseline justify-between gap-2">
+                <p className="text-xs font-medium tracking-wide text-zinc-400 uppercase">
+                  Spins
+                </p>
+                <p className="text-sm font-semibold tabular-nums text-zinc-800">
+                  {activeRound.n} / {SPINS_PER_BREAK}
+                  {activeRound.zeroN > 0 ? (
+                    <span className="ml-2 text-xs font-medium text-zinc-400">
+                      · {activeRound.zeroN} × $0
+                    </span>
+                  ) : null}
+                </p>
+              </div>
               <ul className="mt-2 max-h-72 space-y-2 overflow-auto">
                 {activeRound.orders.length === 0 ? (
                   <li className="py-3 text-sm text-zinc-400">
-                    No orders yet. Add a manual sale.
+                    No spins yet. Add a manual sale.
                   </li>
                 ) : (
-                  [...activeRound.orders].reverse().map((order) => (
+                  [...activeRound.orders].reverse().map((order) => {
+                    const isZero =
+                      order.status === "paid" && order.amount <= 0;
+                    return (
                     <li
                       key={order.id}
-                      className="flex flex-wrap items-center gap-2 rounded-xl bg-zinc-50 px-3 py-2 text-sm"
+                      className={`flex flex-wrap items-center gap-2 rounded-xl px-3 py-2 text-sm ${
+                        isZero ? "bg-red-50/70" : "bg-zinc-50"
+                      }`}
                     >
                       <span className="min-w-0 flex-1 truncate">
                         {order.breakNumber != null ? (
@@ -609,14 +612,16 @@ export default function StreamBoard({ streamId }: { streamId: string }) {
                       </span>
                       <span
                         className={`rounded-full px-2 py-0.5 text-[10px] font-medium uppercase ${
-                          order.status === "paid"
-                            ? "bg-emerald-50 text-emerald-700"
-                            : order.status === "pending"
-                              ? "bg-amber-50 text-amber-700"
-                              : "bg-red-50 text-red-600"
+                          isZero
+                            ? "bg-red-100 text-red-700"
+                            : order.status === "paid"
+                              ? "bg-emerald-50 text-emerald-700"
+                              : order.status === "pending"
+                                ? "bg-amber-50 text-amber-700"
+                                : "bg-red-50 text-red-600"
                         }`}
                       >
-                        {order.status}
+                        {isZero ? "zero $" : order.status}
                       </span>
                       <span className="w-16 text-right font-semibold tabular-nums">
                         {money(order.amount)}
@@ -661,7 +666,8 @@ export default function StreamBoard({ streamId }: { streamId: string }) {
                         </>
                       )}
                     </li>
-                  ))
+                    );
+                  })
                 )}
               </ul>
 
@@ -699,6 +705,39 @@ export default function StreamBoard({ streamId }: { streamId: string }) {
                 </div>
               )}
             </div>
+
+            {(() => {
+              const giveaways = summary.rounds.flatMap(
+                (round) => round.giveaways,
+              );
+              if (giveaways.length === 0) return null;
+              return (
+                <div className="mt-5 border-t border-zinc-100 pt-3">
+                  <p className="text-xs font-medium tracking-wide text-violet-500/80 uppercase">
+                    Giveaways · {giveaways.length}
+                  </p>
+                  <p className="mt-1 text-xs text-zinc-400">
+                    Logged here only — not spins, not revenue.
+                  </p>
+                  <ul className="mt-2 max-h-40 space-y-1.5 overflow-auto">
+                    {[...giveaways].reverse().map((order) => (
+                      <li
+                        key={order.id}
+                        className="rounded-lg bg-violet-50 px-3 py-2 text-xs text-violet-950"
+                      >
+                        <span className="font-medium">
+                          {order.productName || order.buyer}
+                        </span>
+                        <span className="mt-0.5 block text-violet-700/70">
+                          {money(order.amount)} ·{" "}
+                          {new Date(order.created).toLocaleTimeString()}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              );
+            })()}
           </section>
 
           <section className="rounded-2xl border border-zinc-200 bg-white p-4 sm:p-5">
@@ -746,7 +785,10 @@ export default function StreamBoard({ streamId }: { streamId: string }) {
                             : "text-zinc-400"
                         }`}
                       >
-                        {round.packs} × {money(round.ppp)} · {round.n} paid
+                        {round.n}/{SPINS_PER_BREAK} spins
+                        {round.giveaways.length
+                          ? ` · ${round.giveaways.length} giveaway`
+                          : ""}
                       </p>
                     </div>
                     <span

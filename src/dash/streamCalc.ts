@@ -1,3 +1,4 @@
+import { countsAsSpin } from "./orderKind";
 import type {
   BreakStream,
   Round,
@@ -37,7 +38,9 @@ export function summarizeStream(stream: BreakStream): StreamSummary {
     fee: 0,
     net: 0,
     n: 0,
+    zeroN: 0,
     orders: [],
+    giveaways: [],
   }));
   const byId = Object.fromEntries(rounds.map((round) => [round.id, round]));
   const all: StreamOrder[] = [
@@ -48,13 +51,25 @@ export function summarizeStream(stream: BreakStream): StreamSummary {
   for (const order of all) {
     const round = byId[order.roundId] || rounds[rounds.length - 1];
     if (!round) continue;
+
+    if (order.giveaway) {
+      round.giveaways.push(order);
+      continue;
+    }
+
     round.orders.push(order);
-    if (order.status === "paid") {
+
+    if (order.status === "paid" && order.amount <= 0) {
+      round.zeroN += 1;
+      continue;
+    }
+
+    if (countsAsSpin(order)) {
       round.rev += order.amount;
       round.n += 1;
     } else if (order.status === "pending") {
       round.pending += order.amount;
-    } else {
+    } else if (order.status === "failed") {
       round.fail += order.amount;
     }
   }

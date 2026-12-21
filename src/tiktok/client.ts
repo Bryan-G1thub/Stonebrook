@@ -1,5 +1,6 @@
 import { createHmac } from "crypto";
 import { breakLabel, parseBreakNumber } from "@/dash/breakNumber";
+import { isGiveawayTitle } from "@/dash/orderKind";
 import type { BreakStream, Round, StreamOrder } from "@/dash/streamTypes";
 import { makePresetCosts, newId } from "@/dash/streamParse";
 import { tiktokConfig } from "./config";
@@ -343,7 +344,11 @@ export function ingestOrders(
     const line = primaryLineItem(raw.line_items);
     const productName = lineItemText(raw.line_items) || null;
     const productId = line?.product_id != null ? String(line.product_id) : null;
-    const breakNumber = parseBreakNumber(productName || "");
+    const giveaway = isGiveawayTitle(productName || "");
+    // Giveaways shouldn't create break rounds from random #s in promo titles.
+    const breakNumber = giveaway
+      ? null
+      : parseBreakNumber(productName || "");
     const existing = orders[raw.id];
     const partsJson = JSON.stringify(parts);
 
@@ -372,6 +377,7 @@ export function ingestOrders(
         productName,
         productId,
         duplicate,
+        giveaway,
       };
       changed = true;
     } else {
@@ -386,6 +392,7 @@ export function ingestOrders(
         productId: productId ?? existing.productId,
         roundId: breakNumber != null ? roundId : existing.roundId,
         duplicate: duplicate || existing.duplicate,
+        giveaway,
       };
       if (
         existing.status !== next.status ||
@@ -395,6 +402,7 @@ export function ingestOrders(
         existing.productName !== next.productName ||
         existing.productId !== next.productId ||
         !!existing.duplicate !== !!next.duplicate ||
+        !!existing.giveaway !== !!next.giveaway ||
         JSON.stringify(existing.parts) !== partsJson
       ) {
         orders[raw.id] = next;

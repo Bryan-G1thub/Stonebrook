@@ -44,6 +44,8 @@ export type StreamOrder = {
   productId?: string | null;
   /** Order landed on a break # that was already used with a different listing. */
   duplicate?: boolean;
+  /** Giveaway / DO NOT BUY listing — side tally only. */
+  giveaway?: boolean;
 };
 
 export type BreakStream = {
@@ -67,8 +69,12 @@ export type RoundSummary = Round & {
   fail: number;
   fee: number;
   net: number;
+  /** Paid spins with amount &gt; 0 (not giveaways, not $0). */
   n: number;
+  /** $0 paid lines shown as failed/zero, not counted in n. */
+  zeroN: number;
   orders: StreamOrder[];
+  giveaways: StreamOrder[];
 };
 
 export type StreamTotals = {

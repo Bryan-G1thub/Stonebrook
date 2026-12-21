@@ -8,7 +8,6 @@ import { money } from "@/dash/streamCalc";
 import {
   formatStreamWhen,
   listStreamBuckets,
-  overlayUrl,
   restoreStream,
   softDeleteStream,
   startStream,
@@ -30,7 +29,6 @@ function Streams() {
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [nameDraft, setNameDraft] = useState("");
   const [startedAtDraft, setStartedAtDraft] = useState("");
-  const [copied, setCopied] = useState(false);
   const [streamerCopied, setStreamerCopied] = useState(false);
   const [tiktok, setTiktok] = useState<TikTokUiStatus | null>(null);
   const [connectNote, setConnectNote] = useState<string | null>(null);
@@ -231,17 +229,6 @@ function Streams() {
               >
                 Open board
               </Link>
-              <button
-                type="button"
-                onClick={async () => {
-                  await navigator.clipboard.writeText(overlayUrl());
-                  setCopied(true);
-                  window.setTimeout(() => setCopied(false), 1500);
-                }}
-                className="mt-2 w-full rounded-2xl border border-zinc-300 bg-white py-3 text-sm font-medium text-zinc-800"
-              >
-                {copied ? "Copied" : "Copy OBS overlay URL"}
-              </button>
               <button
                 type="button"
                 onClick={async () => {

@@ -73,6 +73,7 @@ function parseOrder(raw: Record<string, unknown>): StreamOrder | null {
     productName: typeof raw.productName === "string" ? raw.productName : null,
     productId: typeof raw.productId === "string" ? raw.productId : null,
     duplicate: !!raw.duplicate,
+    giveaway: !!raw.giveaway,
   };
 }
 
