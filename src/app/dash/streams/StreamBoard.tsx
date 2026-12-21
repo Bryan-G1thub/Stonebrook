@@ -24,7 +24,10 @@ import {
   watchTikTokStatus,
   type TikTokUiStatus,
 } from "@/dash/streams";
-import { downloadSpinsCsv } from "@/dash/exportSpins";
+import {
+  allStreamOrders,
+  downloadSpinsCsv,
+} from "@/dash/exportSpins";
 import { SPINS_PER_BREAK } from "@/dash/orderKind";
 import { PRESET_COSTS, type BreakStream } from "@/dash/streamTypes";
 
@@ -118,6 +121,20 @@ export default function StreamBoard({ streamId }: { streamId: string }) {
   const lastRound = boardRounds[boardRounds.length - 1] ?? null;
   const activeRound =
     boardRounds.find((round) => round.id === viewRoundId) || lastRound;
+
+  const roundsById = useMemo(() => {
+    const map = new Map<
+      string,
+      { breakNumber?: number | null; name: string }
+    >();
+    for (const round of stream?.rounds || []) {
+      map.set(round.id, {
+        breakNumber: round.breakNumber,
+        name: round.name,
+      });
+    }
+    return map;
+  }, [stream?.rounds]);
 
   useEffect(() => {
     if (!viewRoundId || !summary) return;
@@ -597,6 +614,7 @@ export default function StreamBoard({ streamId }: { streamId: string }) {
                     downloadSpinsCsv(
                       activeRound.orders,
                       `${stream.name}-${label}-spins.csv`,
+                      roundsById,
                     );
                   }}
                   className="rounded-lg border border-zinc-300 px-3 py-1.5 text-xs font-medium text-zinc-700 disabled:opacity-40"
@@ -769,10 +787,28 @@ export default function StreamBoard({ streamId }: { streamId: string }) {
           </section>
 
           <section className="rounded-2xl border border-zinc-200 bg-white p-4 sm:p-5">
-            <h2 className="text-lg font-semibold">Breaks</h2>
-            <p className="mt-1 text-xs text-zinc-400">
-              Auto from listing # — skips are fine.
-            </p>
+            <div className="flex flex-wrap items-start justify-between gap-2">
+              <div>
+                <h2 className="text-lg font-semibold">Breaks</h2>
+                <p className="mt-1 text-xs text-zinc-400">
+                  Auto from listing # — skips are fine.
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={summary.totals.rev <= 0 && summary.rounds.every((r) => r.n === 0)}
+                onClick={() =>
+                  downloadSpinsCsv(
+                    allStreamOrders(stream),
+                    `${stream.name}-all-spins.csv`,
+                    roundsById,
+                  )
+                }
+                className="rounded-lg border border-zinc-300 px-3 py-1.5 text-xs font-medium text-zinc-700 disabled:opacity-40"
+              >
+                Download all spins
+              </button>
+            </div>
             <ul className="mt-3 space-y-2">
               {[...boardRounds].reverse().map((round) => (
                 <li key={round.id}>
