@@ -391,9 +391,14 @@ export default function SourcingApp() {
     return (
       <Scanner
         continuous
+        hardwareFirst
         title={showLabel(activeShow.date, activeShow.channel)}
         onClose={() => setStep("list")}
-        onScan={handleSellScan}
+        onScan={(code) => {
+          // Next gun scan dismisses the confirm and sells the new code.
+          if (confirmScan) setConfirmScan(null);
+          handleSellScan(code);
+        }}
         header={
           <button
             type="button"
@@ -403,7 +408,7 @@ export default function SourcingApp() {
             Change date or channel
           </button>
         }
-        paused={confirmScan !== null}
+        paused={false}
         panel={
           sessionScans.length > 0 ? (
             <RecentScans scans={sessionScans} onUndo={database.sales[0] ? undoLatest : undefined} />
@@ -413,6 +418,7 @@ export default function SourcingApp() {
           confirmScan ? (
             <ScanConfirm
               scan={confirmScan}
+              autoDismissMs={1600}
               onNext={() => setConfirmScan(null)}
               onUndo={confirmScan.tone === "ok" && database.sales[0] ? undoLatest : undefined}
             />
@@ -1160,7 +1166,8 @@ function SellSetup({
           </button>
         </div>
         <p className="mt-2 text-sm text-zinc-500">
-          Set the show first. Then each scan sells one unit from the bottom of the stack.
+          Set the show first. Then each UPC gun (or camera) scan sells one unit
+          from the bottom of the stack.
         </p>
 
         <label className="mt-8 block text-sm text-zinc-500" htmlFor="show-date">
@@ -1221,22 +1228,29 @@ function ScanConfirm({
   scan,
   onNext,
   onUndo,
+  autoDismissMs,
 }: {
   scan: SessionScan;
   onNext: () => void;
   onUndo?: () => void;
+  autoDismissMs?: number;
 }) {
   const sold = scan.tone === "ok";
 
+  useEffect(() => {
+    if (!autoDismissMs) return;
+    const id = window.setTimeout(onNext, autoDismissMs);
+    return () => window.clearTimeout(id);
+  }, [autoDismissMs, onNext, scan.id]);
+
   return (
     <div
-      className="flex h-full items-end justify-center overflow-y-auto bg-black/75 px-4 pt-[max(1rem,env(safe-area-inset-top))] pb-[max(1rem,env(safe-area-inset-bottom))] sm:items-center"
-      role="dialog"
-      aria-modal="true"
-      onClick={onNext}
+      className="pointer-events-none flex h-full items-end justify-center overflow-y-auto bg-black/40 px-4 pt-[max(1rem,env(safe-area-inset-top))] pb-[max(1rem,env(safe-area-inset-bottom))] sm:items-center"
+      role="status"
+      aria-live="polite"
     >
       <div
-        className="relative w-full max-w-sm rounded-3xl bg-white p-6 pt-12 text-zinc-900 shadow-2xl"
+        className="pointer-events-auto relative w-full max-w-sm rounded-3xl bg-white p-6 pt-12 text-zinc-900 shadow-2xl"
         onClick={(event) => event.stopPropagation()}
       >
         <button
@@ -1252,13 +1266,15 @@ function ScanConfirm({
         </p>
         <h2 className="mt-3 text-2xl font-semibold leading-tight">{scan.name}</h2>
         <p className="mt-2 text-base text-zinc-600">{scan.detail}</p>
+        <p className="mt-4 text-sm text-zinc-400">
+          Scan the next UPC whenever you’re ready.
+        </p>
         <button
           type="button"
-          autoFocus
           onClick={onNext}
-          className="mt-6 w-full rounded-2xl bg-zinc-900 py-4 text-base font-medium text-white"
+          className="mt-4 w-full rounded-2xl bg-zinc-900 py-4 text-base font-medium text-white"
         >
-          Scan next
+          OK
         </button>
         {onUndo && (
           <button type="button" onClick={onUndo} className="mt-3 w-full py-2 text-sm text-zinc-500">
