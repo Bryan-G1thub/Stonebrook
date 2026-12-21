@@ -459,13 +459,13 @@ export default function SourcingApp() {
   }
 
   return (
-    <main className="min-h-screen bg-zinc-50 text-zinc-900">
-      <div className="mx-auto max-w-lg px-4 pt-[max(1.5rem,env(safe-area-inset-top))] pb-[calc(7.5rem+env(safe-area-inset-bottom))]">
+    <main className="min-h-screen bg-gradient-to-b from-sky-50/80 via-zinc-50 to-zinc-100 text-zinc-900">
+      <div className="mx-auto w-full max-w-6xl px-4 sm:px-6 pt-[max(1.5rem,env(safe-area-inset-top))] pb-[calc(7.5rem+env(safe-area-inset-bottom))]">
         <div className="flex items-start justify-between gap-3">
           <div>
             <a
               href="/dash"
-              className="text-xs font-medium tracking-[0.16em] text-zinc-400 uppercase"
+              className="text-xs font-medium tracking-[0.16em] text-sky-700/70 uppercase"
             >
               ← Dash
             </a>
@@ -479,21 +479,21 @@ export default function SourcingApp() {
             Sign out
           </button>
         </div>
-        <p className="mt-2 text-sm leading-6 text-zinc-500">
+        <p className="mt-2 max-w-2xl text-sm leading-6 text-zinc-500">
           New receipts sit on top. A sale takes one unit from the bottom price,
           and records which show it sold on.
         </p>
 
-        <dl className="mt-5 grid grid-cols-2 gap-3">
-          <div className="rounded-2xl border border-zinc-200 bg-white px-4 py-3">
-            <dt className="text-xs tracking-wide text-zinc-400 uppercase">On hand</dt>
-            <dd className="mt-1 text-lg font-semibold tabular-nums">
+        <dl className="mt-5 grid grid-cols-2 gap-3 sm:gap-4 md:max-w-xl">
+          <div className="rounded-2xl border border-sky-100 bg-white px-4 py-3 shadow-sm shadow-sky-100/60">
+            <dt className="text-xs tracking-wide text-sky-700/60 uppercase">On hand</dt>
+            <dd className="mt-1 text-lg font-semibold tabular-nums text-sky-950">
               {unitsOnHand(database.lots)}
             </dd>
           </div>
-          <div className="rounded-2xl border border-zinc-200 bg-white px-4 py-3">
-            <dt className="text-xs tracking-wide text-zinc-400 uppercase">Cost of stock</dt>
-            <dd className="mt-1 text-lg font-semibold tabular-nums">
+          <div className="rounded-2xl border border-emerald-100 bg-white px-4 py-3 shadow-sm shadow-emerald-100/50">
+            <dt className="text-xs tracking-wide text-emerald-700/60 uppercase">Cost of stock</dt>
+            <dd className="mt-1 text-lg font-semibold tabular-nums text-emerald-950">
               {formatCents(stockCostCents(database.lots))}
             </dd>
           </div>
@@ -531,7 +531,7 @@ export default function SourcingApp() {
             No stock matches “{stockQuery.trim()}”.
           </p>
         ) : (
-          <ul className="mt-6 space-y-4">
+          <ul className="mt-6 grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
             {filteredProductsOnHand.map((product) => (
               <ProductStack
                 key={product.barcode}
@@ -560,12 +560,12 @@ export default function SourcingApp() {
         />
       </div>
 
-      <div className="fixed inset-x-0 bottom-0 border-t border-zinc-200 bg-white/95 px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] backdrop-blur">
-        <div className="mx-auto grid max-w-lg grid-cols-2 gap-2">
+      <div className="fixed inset-x-0 bottom-0 border-t border-sky-100/80 bg-white/95 px-4 sm:px-6 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] backdrop-blur">
+        <div className="mx-auto grid max-w-6xl grid-cols-2 gap-2 sm:gap-3">
           <button
             type="button"
             onClick={openSell}
-            className="rounded-2xl bg-zinc-900 py-4 text-base font-medium text-white"
+            className="rounded-2xl bg-sky-900 py-4 text-base font-medium text-white"
           >
             Sell
           </button>
@@ -575,7 +575,7 @@ export default function SourcingApp() {
               setNotice(null);
               setStep("scan");
             }}
-            className="rounded-2xl border border-zinc-300 bg-white py-4 text-base font-medium"
+            className="rounded-2xl border border-sky-200 bg-white py-4 text-base font-medium text-sky-950"
           >
             Add product
           </button>
@@ -1014,9 +1014,9 @@ function ProductStack({
   };
 
   return (
-    <li className="rounded-2xl border border-zinc-200 bg-white p-4">
+    <li className="flex h-full flex-col rounded-2xl border border-sky-100/90 bg-white p-4 shadow-sm shadow-sky-100/40">
       <div className="flex items-start gap-3">
-        <div className="flex size-16 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-zinc-100">
+        <div className="flex size-20 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-sky-50 ring-1 ring-sky-100">
           {imageUrl && !imageBroken ? (
             // eslint-disable-next-line @next/next/no-img-element
             <img
@@ -1026,7 +1026,7 @@ function ProductStack({
               onError={() => setImageBroken(true)}
             />
           ) : (
-            <span className="text-[10px] tracking-wide text-zinc-400 uppercase">
+            <span className="text-[10px] tracking-wide text-sky-700/40 uppercase">
               No img
             </span>
           )}
@@ -1039,13 +1039,13 @@ function ProductStack({
               focus
               onChange={(event) => setDraftName(event.target.value)}
               onBlur={commitName}
-              className="w-full rounded-lg border border-zinc-300 bg-white px-2 py-1.5 text-lg font-semibold leading-snug outline-none focus:border-zinc-900"
+              className="w-full rounded-lg border border-zinc-300 bg-white px-2 py-1.5 text-base font-semibold leading-snug outline-none focus:border-sky-700 sm:text-lg"
             />
           ) : (
             <button
               type="button"
               onClick={() => setEditingName(true)}
-              className="w-full text-left text-lg font-semibold leading-snug"
+              className="w-full text-left text-base font-semibold leading-snug sm:text-lg"
             >
               {name}
             </button>
@@ -1054,19 +1054,19 @@ function ProductStack({
           <button
             type="button"
             onClick={() => setEditingName(true)}
-            className="mt-1 text-xs font-medium text-zinc-500 underline"
+            className="mt-1 text-xs font-medium text-sky-800/70 underline"
           >
             Edit name
           </button>
         </div>
       </div>
-      <p className="mt-3 text-sm text-zinc-600">
+      <p className="mt-3 text-sm font-medium text-sky-950/80">
         {onHand} on hand
         {bottom
           ? ` · bottom price ${formatCents(Math.round(bottom.totalCostCents / bottom.quantity))}`
           : ""}
       </p>
-      <ol className="mt-3 space-y-2">
+      <ol className="mt-3 flex-1 space-y-2">
         {ordered.map((lot) => (
           <LotRow
             key={lot.id}
@@ -1358,11 +1358,14 @@ function SoldList({
 
   return (
     <section className="mt-8">
-      <h2 className="text-sm font-medium tracking-wide text-zinc-400 uppercase">Sold</h2>
-      <ul className="mt-3 space-y-4">
+      <h2 className="text-sm font-medium tracking-wide text-sky-800/50 uppercase">Sold</h2>
+      <ul className="mt-3 grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
         {groups.map((group) => (
-          <li key={group.stream} className="rounded-2xl border border-zinc-200 bg-white p-4">
-            <p className="font-medium">{group.stream}</p>
+          <li
+            key={group.stream}
+            className="rounded-2xl border border-sky-100/90 bg-white p-4 shadow-sm shadow-sky-100/30"
+          >
+            <p className="font-medium text-sky-950">{group.stream}</p>
             <ul className="mt-2 space-y-2">
               {group.sales.map((sale) => (
                 <li key={sale.id} className="flex items-start justify-between gap-3 text-sm">
@@ -1440,7 +1443,7 @@ function LotRow({
   };
 
   return (
-    <li className="rounded-xl bg-zinc-50 px-3 py-3">
+    <li className="rounded-xl bg-sky-50/70 px-3 py-3 ring-1 ring-sky-100/80">
       {editing ? (
         <div className="space-y-2">
           <label className="block text-xs text-zinc-500">
@@ -1538,7 +1541,9 @@ function LotRow({
               {formatCents(lot.totalCostCents)} paid · {when}
             </p>
             {isBottom && (
-              <p className="mt-1 text-xs font-medium text-zinc-800">Bottom · sells first</p>
+              <p className="mt-1 text-xs font-medium text-emerald-700">
+                Bottom · sells first
+              </p>
             )}
           </div>
           <div className="flex items-center gap-1">
@@ -1546,7 +1551,7 @@ function LotRow({
               <button
                 type="button"
                 onClick={() => setEditing(true)}
-                className="min-h-11 rounded-lg px-3 py-2 text-sm font-medium text-zinc-500"
+                className="min-h-11 rounded-lg px-3 py-2 text-sm font-medium text-sky-800/70"
               >
                 Edit
               </button>
@@ -1556,7 +1561,7 @@ function LotRow({
                 type="button"
                 onClick={onRemove}
                 aria-label="Remove this layer"
-                className="flex size-11 items-center justify-center rounded-lg text-zinc-400"
+                className="flex size-11 items-center justify-center rounded-lg text-red-500/80 hover:bg-red-50 hover:text-red-600"
               >
                 <Trash2 className="size-4" />
               </button>
