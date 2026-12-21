@@ -1,13 +1,17 @@
 /** Turn a stock name into a TCGPlayer search query. */
 export function tcgSearchQuery(name: string) {
-  let q = name
+  const q = name
     .replace(/\(.*?\)/g, " ")
     .replace(/\b(brand\s+new|new\s+sealed|factory\s+sealed|sealed)\b/gi, " ")
     .replace(/\bpkc\b/gi, "Pokemon Center")
     .replace(/\betb\b/gi, "Elite Trainer Box")
     .replace(/\bbooster\s*box\b/gi, "Booster Box")
+    .replace(/\bpokemon\s+trading\s+card\s+game\b/gi, " ")
     .replace(/\bpokemon\s+tcg\b/gi, " ")
     .replace(/\bpokémon\s+tcg\b/gi, " ")
+    .replace(/\btrading\s+card\s+game\b/gi, " ")
+    .replace(/\brandom\s+draw\b/gi, " ")
+    .replace(/\b(blue|red|green|yellow|black|white)\s*$/gi, " ")
     .replace(/[^\w\s:+'-]/g, " ")
     .replace(/\s+/g, " ")
     .trim();
@@ -31,6 +35,10 @@ export function scoreTcgMatch(query: string, productName: string) {
     if (n.includes("pokemon center")) score += 40;
   } else if (n.includes("pokemon center")) {
     score -= 15;
+  }
+
+  if (/\belite trainer box\b/.test(q) && /\belite trainer box\b/.test(n)) {
+    score += 25;
   }
 
   const tokens = q.split(/\s+/).filter((t) => t.length > 1);

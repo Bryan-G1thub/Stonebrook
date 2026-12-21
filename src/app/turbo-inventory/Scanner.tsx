@@ -63,6 +63,25 @@ export default function Scanner({
     focusInput();
   }, []);
 
+  const deliverRef = useRef<(text: string, ctrls?: IScannerControls) => void>(
+    () => {},
+  );
+  deliverRef.current = (text: string, ctrls?: IScannerControls) => {
+    const value = text.trim();
+    if (!value || lockedRef.current || pausedRef.current) return;
+    if (!continuousRef.current) {
+      ctrls?.stop();
+    } else {
+      lockedRef.current = true;
+      window.setTimeout(() => {
+        lockedRef.current = false;
+        focusInput();
+      }, hardwareFirst ? 400 : 1200);
+    }
+    onScanRef.current(value);
+    focusInput();
+  };
+
   // Hardware guns type digits very fast then Enter — catch when focus isn't on the field.
   useEffect(() => {
     if (!hardwareFirst) return;
@@ -84,7 +103,7 @@ export default function Scanner({
         buffer = "";
         if (!code) return;
         event.preventDefault();
-        deliver(code);
+        deliverRef.current(code);
         setManual("");
         return;
       }
@@ -104,22 +123,6 @@ export default function Scanner({
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [hardwareFirst]);
-
-  const deliver = (text: string, ctrls?: IScannerControls) => {
-    const value = text.trim();
-    if (!value || lockedRef.current || pausedRef.current) return;
-    if (!continuousRef.current) {
-      ctrls?.stop();
-    } else {
-      lockedRef.current = true;
-      window.setTimeout(() => {
-        lockedRef.current = false;
-        focusInput();
-      }, hardwareFirst ? 400 : 1200);
-    }
-    onScanRef.current(value);
-    focusInput();
-  };
 
   useEffect(() => {
     if (!cameraOn) return;
@@ -160,7 +163,7 @@ export default function Scanner({
           if (!result) return;
           const text = result.getText().trim();
           if (!text) return;
-          deliver(text, ctrls);
+          deliverRef.current(text, ctrls);
         },
       );
       controls = active;
@@ -182,7 +185,7 @@ export default function Scanner({
     const barcode = manual.trim();
     if (!barcode || lockedRef.current || pausedRef.current) return;
     setManual("");
-    deliver(barcode);
+    deliverRef.current(barcode);
   };
 
   return (

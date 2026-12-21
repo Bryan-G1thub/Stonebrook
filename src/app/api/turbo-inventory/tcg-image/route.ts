@@ -101,7 +101,7 @@ async function searchTcgPlayer(query: string) {
     }
   }
 
-  if (!best?.productId || bestScore < 8) {
+  if (!best?.productId || bestScore < 5) {
     return { imageUrl: null, productName: null };
   }
 

@@ -6,7 +6,7 @@ const nextConfig: NextConfig = {
     domains: ["images.unsplash.com"],
   },
   // Keep Admin SDK + its JWT deps external so Vercel doesn't smash ESM/CJS.
-  serverExternalPackages: ["firebase-admin", "jose", "@google-cloud/firestore"],
+  serverExternalPackages: ["firebase-admin", "jose"],
 };
 
 export default nextConfig;
