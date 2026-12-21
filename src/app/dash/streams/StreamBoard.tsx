@@ -393,22 +393,27 @@ export default function StreamBoard({ streamId }: { streamId: string }) {
                   className="flex items-center gap-3 text-sm text-zinc-700"
                 >
                   <span className="min-w-0 flex-1 truncate">{name}</span>
-                  <input
-                    type="number"
-                    inputMode="decimal"
-                    disabled={!live}
-                    defaultValue={stream.packPrices?.[name] || ""}
-                    key={`price-${name}-${stream.packPrices?.[name] ?? 0}`}
-                    onBlur={(event) =>
-                      void updatePackPrice(
-                        stream.id,
-                        name,
-                        Number(event.target.value),
-                      )
-                    }
-                    className="w-20 rounded-lg border border-zinc-300 bg-white px-2 py-1.5 text-right text-sm outline-none focus:border-zinc-900 disabled:bg-zinc-100"
-                    placeholder="0"
-                  />
+                  <span className="inline-flex items-center rounded-lg border border-zinc-300 bg-white focus-within:border-zinc-900">
+                    <span className="pl-2 text-sm text-zinc-400" aria-hidden>
+                      $
+                    </span>
+                    <input
+                      type="number"
+                      inputMode="decimal"
+                      disabled={!live}
+                      defaultValue={stream.packPrices?.[name] || ""}
+                      key={`price-${name}-${stream.packPrices?.[name] ?? 0}`}
+                      onBlur={(event) =>
+                        void updatePackPrice(
+                          stream.id,
+                          name,
+                          Number(event.target.value),
+                        )
+                      }
+                      className="w-16 border-0 bg-transparent py-1.5 pr-2 text-right text-sm outline-none disabled:bg-zinc-100"
+                      placeholder="0"
+                    />
+                  </span>
                 </label>
               ))}
             </div>
