@@ -439,6 +439,19 @@ export function ingestOrders(
     }
   }
 
+  // Drop empty placeholder rounds once real # breaks exist.
+  const hasBreakRounds = rounds.some((round) => round.breakNumber != null);
+  if (hasBreakRounds) {
+    const pruned = rounds.filter((round) => {
+      if (round.breakNumber != null) return true;
+      return Object.values(orders).some((order) => order.roundId === round.id);
+    });
+    if (pruned.length !== rounds.length) {
+      rounds = pruned;
+      changed = true;
+    }
+  }
+
   return { orders, rounds, changed };
 }
 

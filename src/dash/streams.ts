@@ -357,13 +357,17 @@ export async function setRoundBreakCost(
   return stream;
 }
 
-export async function startStream(name: string) {
+export async function startStream(name: string, startedAt?: number | null) {
   const existing = await listStreams();
   const live = existing.find((stream) => stream.status === "live");
   if (live) await endStream(live.id);
 
   const prev = existing[0];
-  const start = Date.now();
+  const now = Date.now();
+  const start =
+    typeof startedAt === "number" && Number.isFinite(startedAt) && startedAt > 0
+      ? Math.min(startedAt, now)
+      : now;
   const roundId = newId();
   const stream: BreakStream = {
     id: newId(),
@@ -415,6 +419,22 @@ export async function endStream(streamId: string) {
   );
   await publishOverlay(null);
   return end;
+}
+
+/** Move the poll window back so TikTok orders from earlier in the show get pulled in. */
+export async function setStreamStart(streamId: string, startedAt: number) {
+  const stream = await getStream(streamId);
+  if (!stream || isTrashed(stream)) return null;
+  const now = Date.now();
+  if (!Number.isFinite(startedAt) || startedAt <= 0) {
+    throw new Error("Invalid start time");
+  }
+  const start = Math.min(startedAt, now);
+  await updateDoc(streamRef(streamId), {
+    start,
+    updatedAt: serverTimestamp(),
+  });
+  return start;
 }
 
 export async function newRound(streamId: string) {

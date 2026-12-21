@@ -29,6 +29,7 @@ function Streams() {
   const [busy, setBusy] = useState(false);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [nameDraft, setNameDraft] = useState("");
+  const [startedAtDraft, setStartedAtDraft] = useState("");
   const [copied, setCopied] = useState(false);
   const [streamerCopied, setStreamerCopied] = useState(false);
   const [tiktok, setTiktok] = useState<TikTokUiStatus | null>(null);
@@ -86,8 +87,24 @@ function Streams() {
     setBusy(true);
     setError(null);
     try {
-      const stream = await startStream(nameDraft);
+      let startedAt: number | null = null;
+      if (startedAtDraft.trim()) {
+        const parsed = new Date(startedAtDraft).getTime();
+        if (!Number.isFinite(parsed) || parsed <= 0) {
+          setError("Check the start time.");
+          setBusy(false);
+          return;
+        }
+        if (parsed > Date.now() + 60_000) {
+          setError("Start time can't be in the future.");
+          setBusy(false);
+          return;
+        }
+        startedAt = parsed;
+      }
+      const stream = await startStream(nameDraft, startedAt);
       setNameDraft("");
+      setStartedAtDraft("");
       router.push(`/dash/streams/${stream.id}`);
     } catch {
       setError("Couldn't start the stream.");
@@ -272,6 +289,10 @@ function Streams() {
               <h2 className="mt-1 text-xl font-semibold tracking-tight">
                 Start stream
               </h2>
+              <p className="mt-2 text-sm text-zinc-500">
+                Already live on TikTok? Set when it started — we’ll pull past
+                orders into break #s, then keep tracking new ones.
+              </p>
               <label className="mt-4 block text-sm text-zinc-500" htmlFor="stream-name">
                 Name
               </label>
@@ -282,13 +303,33 @@ function Streams() {
                 placeholder="Friday main"
                 className="mt-1 w-full rounded-xl border border-zinc-300 bg-white px-3 py-3 text-base outline-none focus:border-zinc-900"
               />
+              <label
+                className="mt-4 block text-sm text-zinc-500"
+                htmlFor="stream-started"
+              >
+                Stream started (optional)
+              </label>
+              <input
+                id="stream-started"
+                type="datetime-local"
+                value={startedAtDraft}
+                onChange={(event) => setStartedAtDraft(event.target.value)}
+                className="mt-1 w-full rounded-xl border border-zinc-300 bg-white px-3 py-3 text-base outline-none focus:border-zinc-900"
+              />
+              <p className="mt-1.5 text-xs text-zinc-400">
+                Leave blank for now. Use local time when the show actually began.
+              </p>
               <button
                 type="button"
                 disabled={busy}
                 onClick={() => void onStart()}
                 className="mt-5 w-full rounded-2xl bg-zinc-900 py-3.5 text-base font-medium text-white disabled:bg-zinc-300"
               >
-                {busy ? "Starting…" : "Start"}
+                {busy
+                  ? "Starting…"
+                  : startedAtDraft.trim()
+                    ? "Start & catch up"
+                    : "Start"}
               </button>
             </>
           )}

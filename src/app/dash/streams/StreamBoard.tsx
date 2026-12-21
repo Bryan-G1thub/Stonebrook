@@ -15,6 +15,7 @@ import {
   overlayUrl,
   refreshLiveOverlay,
   restoreStream,
+  setStreamStart,
   softDeleteStream,
   trashDaysLeft,
   toggleManualSale,
@@ -26,6 +27,11 @@ import {
   type TikTokUiStatus,
 } from "@/dash/streams";
 import type { BreakStream } from "@/dash/streamTypes";
+
+function toDatetimeLocalValue(ms: number) {
+  const local = new Date(ms - new Date(ms).getTimezoneOffset() * 60_000);
+  return local.toISOString().slice(0, 16);
+}
 
 export default function StreamBoard({ streamId }: { streamId: string }) {
   const { user, signOutUser } = useDashAuth();
@@ -39,6 +45,8 @@ export default function StreamBoard({ streamId }: { streamId: string }) {
   const [costAmount, setCostAmount] = useState("");
   const [copied, setCopied] = useState(false);
   const [tiktok, setTiktok] = useState<TikTokUiStatus | null>(null);
+  const [catchUpOpen, setCatchUpOpen] = useState(false);
+  const [catchUpDraft, setCatchUpDraft] = useState("");
 
   useEffect(() => {
     if (!user) return;
@@ -215,6 +223,17 @@ export default function StreamBoard({ streamId }: { streamId: string }) {
                 <button
                   type="button"
                   disabled={busy}
+                  onClick={() => {
+                    setCatchUpDraft(toDatetimeLocalValue(stream.start));
+                    setCatchUpOpen((open) => !open);
+                  }}
+                  className="rounded-xl border border-zinc-300 bg-white px-3 py-2 text-sm"
+                >
+                  Catch up
+                </button>
+                <button
+                  type="button"
+                  disabled={busy}
                   onClick={async () => {
                     setBusy(true);
                     try {
@@ -272,6 +291,61 @@ export default function StreamBoard({ streamId }: { streamId: string }) {
               summary.rounds.find((round) => round.duplicate)?.duplicateNote ||
               "A break # looks reused — check the TikTok listing titles."}
           </p>
+        )}
+
+        {live && catchUpOpen && (
+          <section className="mt-4 rounded-2xl border border-zinc-200 bg-white p-4">
+            <p className="text-sm font-medium text-zinc-800">
+              Catch up from earlier
+            </p>
+            <p className="mt-1 text-sm text-zinc-500">
+              Set when the TikTok show actually started. Next poll pulls orders
+              from then and builds break #s; enter costs after.
+            </p>
+            <label className="mt-3 block text-sm text-zinc-500">
+              Stream started
+              <input
+                type="datetime-local"
+                value={catchUpDraft}
+                onChange={(event) => setCatchUpDraft(event.target.value)}
+                className="mt-1 w-full rounded-xl border border-zinc-300 bg-white px-3 py-3 text-base outline-none focus:border-zinc-900"
+              />
+            </label>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={async () => {
+                const parsed = new Date(catchUpDraft).getTime();
+                if (!Number.isFinite(parsed) || parsed <= 0) {
+                  setError("Check the start time.");
+                  return;
+                }
+                if (parsed > Date.now() + 60_000) {
+                  setError("Start time can't be in the future.");
+                  return;
+                }
+                setBusy(true);
+                setError(null);
+                try {
+                  await setStreamStart(stream.id, parsed);
+                  if (user) {
+                    const token = await user.getIdToken();
+                    await fetch("/api/tiktok/poll", {
+                      headers: { Authorization: `Bearer ${token}` },
+                    });
+                  }
+                  setCatchUpOpen(false);
+                } catch {
+                  setError("Couldn't update start time.");
+                } finally {
+                  setBusy(false);
+                }
+              }}
+              className="mt-3 w-full rounded-2xl bg-zinc-900 py-3 text-sm font-medium text-white disabled:bg-zinc-300"
+            >
+              {busy ? "Catching up…" : "Pull orders from this time"}
+            </button>
+          </section>
         )}
 
         <section className="mt-5 rounded-2xl border border-zinc-200 bg-white p-4 sm:p-5">
