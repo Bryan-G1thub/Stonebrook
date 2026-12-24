@@ -33,6 +33,9 @@ export function costLineTotal(
   line: CostLine,
   packPrices?: Record<string, number>,
 ) {
+  if (line.fifo) {
+    return Math.max(0, Number(line.amount) || 0);
+  }
   if (line.preset || line.qty != null || line.unitPrice != null) {
     const qty = Math.max(0, Number(line.qty) || 0);
     const unit = Math.max(
@@ -115,6 +118,19 @@ export function ensurePresetCostLines(costs: CostLine[]): CostLine[] {
     if (!line.preset) return line;
     const qty = Math.max(0, Number(line.qty) || 0);
     const unitPrice = Math.max(0, Number(line.unitPrice) || 0);
+    if (line.fifo) {
+      return {
+        ...line,
+        qty,
+        unitPrice,
+        amount: Math.max(0, Number(line.amount) || 0),
+        fifo: true,
+        fifoCostCents: Math.max(
+          0,
+          Math.round(Number(line.fifoCostCents ?? line.amount * 100) || 0),
+        ),
+      };
+    }
     return {
       ...line,
       qty,
@@ -196,13 +212,24 @@ function parseRound(raw: Record<string, unknown>): Round | null {
           : typeof item.unitPrice === "number"
             ? item.unitPrice
             : Number(item.unitPrice) || 0;
+      const fifo = !!item.fifo;
+      const fifoCostCents =
+        item.fifoCostCents == null
+          ? undefined
+          : Math.max(0, Math.round(Number(item.fifoCostCents) || 0));
       costs.push({
         id: item.id,
         name: item.name,
-        amount,
+        amount: fifo
+          ? fifoCostCents != null
+            ? fifoCostCents / 100
+            : amount
+          : amount,
         qty,
         unitPrice,
         preset: !!item.preset,
+        fifo,
+        fifoCostCents,
       });
     }
   }
@@ -224,7 +251,27 @@ function parseRound(raw: Record<string, unknown>): Round | null {
     duplicate: !!raw.duplicate,
     duplicateNote:
       typeof raw.duplicateNote === "string" ? raw.duplicateNote : null,
+    inventoryApplied: parseQtyMap(raw.inventoryApplied),
+    inventorySkus: parseSkuMap(raw.inventorySkus),
   };
+}
+
+function parseQtyMap(raw: unknown): Record<string, number> | undefined {
+  if (!raw || typeof raw !== "object") return undefined;
+  const next: Record<string, number> = {};
+  for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
+    next[key] = Math.max(0, Math.floor(Number(value) || 0));
+  }
+  return next;
+}
+
+function parseSkuMap(raw: unknown): Record<string, string> | undefined {
+  if (!raw || typeof raw !== "object") return undefined;
+  const next: Record<string, string> = {};
+  for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
+    if (typeof value === "string" && value.trim()) next[key] = value.trim();
+  }
+  return next;
 }
 
 export function parseStream(
@@ -280,7 +327,7 @@ export function parseStream(
     packPrices,
     rounds: rounds.map((round) => ({
       ...round,
-      costs: applyPackPricesToCosts(round.costs, packPrices),
+      costs: ensurePresetCostLines(round.costs),
     })),
     orders,
     manual,
@@ -317,7 +364,7 @@ export function copyCostLines(list?: CostLine[]) {
           name: line.name,
           amount: 0,
           qty: 0,
-          unitPrice,
+          unitPrice: 0,
           preset: true,
         };
       }

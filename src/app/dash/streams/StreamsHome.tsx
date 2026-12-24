@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useCallback, useEffect, useState } from "react";
 import { DashAuthGate, useDashAuth } from "@/dash/auth";
+import PackSkuMatch from "./PackSkuMatch";
 import { money } from "@/dash/streamCalc";
 import {
   formatStreamWhen,
@@ -406,6 +407,8 @@ function Streams() {
             </ul>
           </section>
         )}
+
+        <PackSkuMatch />
       </div>
     </main>
   );

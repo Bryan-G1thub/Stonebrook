@@ -4,6 +4,8 @@ export type Product = {
   updatedAt: string;
   /** TCGPlayer CDN thumbnail, when we could match the name. */
   imageUrl?: string | null;
+  /** Internal SKU for no-barcode packs/promos, e.g. SKU-A1B2C3. */
+  sku?: string;
 };
 
 export type Lot = {
@@ -13,6 +15,8 @@ export type Lot = {
   remaining: number;
   totalCostCents: number;
   createdAt: string;
+  /** Shortage lots can go negative when a break consumes more than on hand. */
+  shortage?: boolean;
 };
 
 export type Sale = {
@@ -24,6 +28,24 @@ export type Sale = {
   showDate?: string;
   channel?: string;
   soldAt: string;
+  kind?: "show" | "break";
+  streamId?: string;
+  roundId?: string;
+  breakLabel?: string;
+  presetName?: string;
+};
+
+export type ShortageEvent = {
+  id: string;
+  productName: string;
+  barcode: string;
+  presetName: string;
+  qtyShort: number;
+  streamName: string;
+  breakLabel: string;
+  onHandBefore: number;
+  onHandAfter: number;
+  at: string;
 };
 
 export type InventoryDatabase = {
@@ -31,6 +53,7 @@ export type InventoryDatabase = {
   lots: Lot[];
   sales: Sale[];
   channels: string[];
+  shortages: ShortageEvent[];
 };
 
 export const emptyDatabase = (): InventoryDatabase => ({
@@ -38,4 +61,5 @@ export const emptyDatabase = (): InventoryDatabase => ({
   lots: [],
   sales: [],
   channels: [],
+  shortages: [],
 });

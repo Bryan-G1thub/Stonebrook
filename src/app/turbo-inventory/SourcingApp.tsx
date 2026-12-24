@@ -2,9 +2,9 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { onAuthStateChanged, signInWithEmailAndPassword, signOut, type User } from "firebase/auth";
-import { doc, onSnapshot } from "firebase/firestore";
+import { onSnapshot } from "firebase/firestore";
 import { Trash2, X } from "lucide-react";
-import { inventoryAuth, inventoryDb, isFirebaseConfigured } from "@/turbo-inventory/firebase";
+import { inventoryAuth, isFirebaseConfigured } from "@/turbo-inventory/firebase";
 import { formatCents, parseDollarsToCents, parseQuantity } from "@/turbo-inventory/money";
 import {
   bottomLot,
@@ -17,23 +17,41 @@ import { sellOneUnit, showLabel, undoSale } from "@/turbo-inventory/sell";
 import {
   cacheDatabaseLocally,
   generateId,
+  migrateSharedInventory,
   hasInventory,
-  loadDatabase,
   parseDatabase,
   rememberChannel,
-  saveDatabase,
-  setActiveInventoryUser,
+  sharedStockRef,
+  transactDatabase,
   upsertProduct,
 } from "@/turbo-inventory/storage";
 import {
   emptyDatabase,
   type InventoryDatabase,
   type Lot,
+  type Product,
   type Sale,
 } from "@/turbo-inventory/types";
+import { compressImageToJpegDataUrl } from "@/turbo-inventory/compressImage";
+import {
+  generateInternalSku,
+  generateInternalUpcA,
+} from "@/turbo-inventory/barcode";
+import {
+  nameIncludesQuery,
+  namesExactMatch,
+  namesSimilar,
+} from "@/turbo-inventory/names";
 import Scanner from "./Scanner";
 
-type Step = "list" | "scan" | "details" | "sell-setup" | "sell";
+type Step =
+  | "list"
+  | "add-choice"
+  | "scan"
+  | "details"
+  | "no-barcode"
+  | "sell-setup"
+  | "sell";
 
 type SessionScan = {
   id: string;
@@ -74,7 +92,6 @@ export default function SourcingApp() {
     }
     return onAuthStateChanged(inventoryAuth(), (next) => {
       setUser(next);
-      setActiveInventoryUser(next?.uid ?? null);
       setAuthReady(true);
       if (!next) {
         setDatabase(emptyDatabase());
@@ -93,24 +110,26 @@ export default function SourcingApp() {
       );
       setLoaded(true);
     }, 8000);
+    void migrateSharedInventory(user.uid).catch(() => {});
     const unsubscribe = onSnapshot(
-      doc(inventoryDb(), "inventories", user.uid),
+      sharedStockRef(),
       (snapshot) => {
         window.clearTimeout(slow);
-        if (!snapshot.exists()) {
-          const local = loadDatabase();
-          if (hasInventory(local) && !migrated) {
-            migrated = true;
-            saveDatabase(local);
-            setDatabase(local);
-          } else {
-            setDatabase(emptyDatabase());
-          }
+        const remote = snapshot.exists()
+          ? parseDatabase(snapshot.data())
+          : emptyDatabase();
+        if (!hasInventory(remote) && !migrated) {
+          migrated = true;
+          void migrateSharedInventory(user.uid)
+            .then((migratedDb) => {
+              setDatabase(migratedDb);
+              cacheDatabaseLocally(migratedDb);
+            })
+            .catch(() => setDatabase(emptyDatabase()));
           setLoaded(true);
           setLoadError(null);
           return;
         }
-        const remote = parseDatabase(snapshot.data());
         cacheDatabaseLocally(remote);
         setDatabase(remote);
         setLoaded(true);
@@ -121,7 +140,7 @@ export default function SourcingApp() {
         const code = "code" in error ? String(error.code) : "";
         setLoadError(
           code === "permission-denied"
-            ? "Signed in, but Firestore refused the inventory. Open Firestore, then Rules, and publish the rules that only let a signed-in user read their own inventory."
+            ? "Signed in, but Firestore refused shared inventory. Open Firestore, then Rules, and publish the updated firestore.rules so signed-in users can read and write workspaces/{id}/inventory."
             : "Couldn't load the inventory. Check the connection and try again.",
         );
         setLoaded(true);
@@ -134,26 +153,43 @@ export default function SourcingApp() {
   }, [user]);
 
   const update = useCallback((recipe: (current: InventoryDatabase) => InventoryDatabase) => {
-    setDatabase((current) => {
-      const next = recipe(current);
-      saveDatabase(next);
-      return next;
-    });
+    setDatabase((current) => recipe(current));
+    void transactDatabase(recipe)
+      .then((next) => {
+        databaseRef.current = next;
+        setDatabase(next);
+      })
+      .catch((error) => {
+        const code =
+          typeof error === "object" && error && "code" in error
+            ? String(error.code)
+            : "";
+        setLoadError(
+          code === "permission-denied"
+            ? "Firestore refused the inventory write. Publish the updated firestore.rules."
+            : "Couldn't save inventory.",
+        );
+      });
   }, []);
 
   const productsOnHand = useMemo(() => {
-    const stocked = database.lots.filter((lot) => lot.remaining > 0);
+    const stocked = database.lots.filter(
+      (lot) => lot.remaining > 0 || lot.remaining < 0 || lot.shortage,
+    );
     const barcodes = new Set(stocked.map((lot) => lot.barcode));
     return [...barcodes]
       .map((code) => {
         const product = database.products.find((entry) => entry.barcode === code);
+        const lots = database.lots.filter((lot) => lot.barcode === code);
         return {
           barcode: code,
           name: product?.name || code,
           imageUrl: product?.imageUrl || null,
-          lots: stocked.filter((lot) => lot.barcode === code),
+          sku: product?.sku || null,
+          lots,
         };
       })
+      .filter((product) => unitsOnHand(product.lots) !== 0)
       .sort((a, b) => {
         const aLatest = newestFirst(a.lots)[0]?.createdAt ?? "";
         const bLatest = newestFirst(b.lots)[0]?.createdAt ?? "";
@@ -167,7 +203,8 @@ export default function SourcingApp() {
     return productsOnHand.filter(
       (product) =>
         product.name.toLowerCase().includes(q) ||
-        product.barcode.toLowerCase().includes(q),
+        product.barcode.toLowerCase().includes(q) ||
+        (product.sku || "").toLowerCase().includes(q),
     );
   }, [productsOnHand, stockQuery]);
 
@@ -186,14 +223,24 @@ export default function SourcingApp() {
     });
   }, [database.products, database.sales, stockQuery]);
 
-  const addLot = (input: { name: string; quantity: number; totalCostCents: number }) => {
+  const addLot = (input: {
+    name: string;
+    quantity: number;
+    totalCostCents: number;
+    barcodeOverride?: string;
+    sku?: string | null;
+    imageUrl?: string | null;
+  }) => {
     const id = generateId();
     const createdAt = new Date().toISOString();
+    const scanCode = input.barcodeOverride || barcode;
     update((current) => {
       const code =
-        current.products.find((item) => barcodesMatch(item.barcode, barcode))?.barcode ??
-        current.lots.find((item) => barcodesMatch(item.barcode, barcode))?.barcode ??
-        barcode;
+        current.products.find((item) => barcodesMatch(item.barcode, scanCode))
+          ?.barcode ??
+        current.lots.find((item) => barcodesMatch(item.barcode, scanCode))
+          ?.barcode ??
+        scanCode;
       const lot: Lot = {
         id,
         barcode: code,
@@ -204,7 +251,13 @@ export default function SourcingApp() {
       };
       return {
         ...current,
-        products: upsertProduct(current.products, code, input.name),
+        products: upsertProduct(
+          current.products,
+          code,
+          input.name,
+          input.imageUrl,
+          input.sku,
+        ),
         lots: [...current.lots, lot],
       };
     });
@@ -289,8 +342,11 @@ export default function SourcingApp() {
     const result = sellOneUnit(databaseRef.current, code, activeShow, id, soldAt);
     if (result.status === "sold") {
       databaseRef.current = result.database;
-      saveDatabase(result.database);
       setDatabase(result.database);
+      void transactDatabase((current) => {
+        const again = sellOneUnit(current, code, activeShow, id, soldAt);
+        return again.status === "sold" ? again.database : current;
+      });
     }
 
     const scan: SessionScan =
@@ -428,6 +484,53 @@ export default function SourcingApp() {
     );
   }
 
+  if (step === "add-choice") {
+    return (
+      <main className="mx-auto flex min-h-dvh max-w-lg flex-col bg-zinc-50 px-4 pt-[max(1.5rem,env(safe-area-inset-top))] pb-[max(1.5rem,env(safe-area-inset-bottom))] text-zinc-900">
+        <div className="flex items-center justify-between">
+          <h1 className="text-xl font-semibold">Add product</h1>
+          <button
+            type="button"
+            onClick={() => setStep("list")}
+            className="rounded-lg px-3 py-2 text-base text-zinc-500"
+          >
+            Cancel
+          </button>
+        </div>
+        <p className="mt-3 text-sm leading-6 text-zinc-500">
+          Scan a manufacturer barcode, or add packs and promos that have none.
+        </p>
+        <button
+          type="button"
+          onClick={() => setStep("scan")}
+          className="mt-8 rounded-2xl bg-zinc-900 py-4 text-base font-medium text-white"
+        >
+          Scan barcode
+        </button>
+        <button
+          type="button"
+          onClick={() => setStep("no-barcode")}
+          className="mt-3 rounded-2xl border border-zinc-300 bg-white py-4 text-base font-medium text-zinc-900"
+        >
+          No barcode (packs/promos)
+        </button>
+      </main>
+    );
+  }
+
+  if (step === "no-barcode") {
+    return (
+      <NoBarcodeForm
+        products={database.products}
+        onCancel={() => setStep("list")}
+        onSave={(input) => {
+          setBarcode(input.barcode);
+          addLot(input);
+        }}
+      />
+    );
+  }
+
   if (step === "scan") {
     return (
       <Scanner
@@ -470,6 +573,9 @@ export default function SourcingApp() {
               ← Dash
             </a>
             <h1 className="mt-1 text-3xl font-semibold tracking-tight">Stock</h1>
+            <p className="mt-1 text-sm text-zinc-500">
+              Shared team stock. Scan in receipts; breaks pull packs.
+            </p>
           </div>
           <button
             type="button"
@@ -480,9 +586,25 @@ export default function SourcingApp() {
           </button>
         </div>
         <p className="mt-2 max-w-2xl text-sm leading-6 text-zinc-500">
-          New receipts sit on top. A sale takes one unit from the bottom price,
-          and records which show it sold on.
+          Shared stock for the team. Scan in, and character breaks pull packs
+          from this stack.
         </p>
+
+        {database.shortages.length > 0 && (
+          <div className="mt-4 rounded-2xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-900">
+            <p className="font-semibold">Shortages</p>
+            <ul className="mt-2 space-y-2">
+              {database.shortages.slice(0, 8).map((event) => (
+                <li key={event.id}>
+                  {event.qtyShort} short · {event.productName} ({event.barcode}) ·{" "}
+                  {event.presetName} · {event.streamName} {event.breakLabel} ·{" "}
+                  on hand {event.onHandBefore} → {event.onHandAfter} ·{" "}
+                  {new Date(event.at).toLocaleString()}
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
 
         <dl className="mt-5 grid grid-cols-2 gap-3 sm:gap-4 md:max-w-xl">
           <div className="rounded-2xl border border-sky-100 bg-white px-4 py-3 shadow-sm shadow-sky-100/60">
@@ -573,7 +695,7 @@ export default function SourcingApp() {
             type="button"
             onClick={() => {
               setNotice(null);
-              setStep("scan");
+              setStep("add-choice");
             }}
             className="rounded-2xl border border-sky-200 bg-white py-4 text-base font-medium text-sky-950"
           >
@@ -1060,8 +1182,12 @@ function ProductStack({
           </button>
         </div>
       </div>
-      <p className="mt-3 text-sm font-medium text-sky-950/80">
-        {onHand} on hand
+      <p
+        className={`mt-3 text-sm font-medium ${
+          onHand < 0 ? "text-red-700" : "text-sky-950/80"
+        }`}
+      >
+        {onHand < 0 ? `shortage · ${onHand} on hand` : `${onHand} on hand`}
         {bottom
           ? ` · bottom price ${formatCents(Math.round(bottom.totalCostCents / bottom.quantity))}`
           : ""}
@@ -1570,5 +1696,250 @@ function LotRow({
         </div>
       )}
     </li>
+  );
+}
+
+function NoBarcodeForm({
+  products,
+  onCancel,
+  onSave,
+}: {
+  products: Product[];
+  onCancel: () => void;
+  onSave: (input: {
+    name: string;
+    quantity: number;
+    totalCostCents: number;
+    barcode: string;
+    sku?: string | null;
+    imageUrl?: string | null;
+  }) => void;
+}) {
+  const [name, setName] = useState("");
+  const [quantity, setQuantity] = useState("1");
+  const [price, setPrice] = useState("");
+  const [imageUrl, setImageUrl] = useState<string | null>(null);
+  const [picked, setPicked] = useState<Product | null>(null);
+  const [confirmNew, setConfirmNew] = useState(false);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  const matches = useMemo(() => {
+    const q = name.trim();
+    if (!q) return [];
+    return products
+      .filter(
+        (product) =>
+          nameIncludesQuery(product.name, q) ||
+          product.barcode.includes(q) ||
+          (product.sku || "").toLowerCase().includes(q.toLowerCase()),
+      )
+      .slice(0, 8);
+  }, [name, products]);
+
+  const exact = products.find((product) => namesExactMatch(product.name, name));
+  const similar = products.filter(
+    (product) =>
+      namesSimilar(product.name, name) &&
+      !namesExactMatch(product.name, name),
+  );
+
+  const parsedQuantity = parseQuantity(quantity);
+  const eachCents = parseDollarsToCents(price);
+
+  const submit = async (event: React.FormEvent) => {
+    event.preventDefault();
+    const nextName = (picked?.name || name).trim();
+    if (!nextName) {
+      setError("Enter a product name.");
+      return;
+    }
+    if (parsedQuantity == null) {
+      setError("Quantity has to be at least 1.");
+      return;
+    }
+    if (eachCents == null) {
+      setError("Enter the price each, like 7.");
+      return;
+    }
+
+    const reuse = picked || exact;
+    if (!reuse && similar.length > 0 && !confirmNew) {
+      setError("Pick a matching product, or confirm create new.");
+      return;
+    }
+
+    setBusy(true);
+    try {
+      if (reuse) {
+        onSave({
+          name: reuse.name,
+          quantity: parsedQuantity,
+          totalCostCents: parsedQuantity * eachCents,
+          barcode: reuse.barcode,
+          sku: reuse.sku,
+          imageUrl: imageUrl || reuse.imageUrl,
+        });
+        return;
+      }
+      const barcodes = products.map((product) => product.barcode);
+      const skus = products.map((product) => product.sku || "").filter(Boolean);
+      onSave({
+        name: nextName,
+        quantity: parsedQuantity,
+        totalCostCents: parsedQuantity * eachCents,
+        barcode: generateInternalUpcA(barcodes),
+        sku: generateInternalSku(skus),
+        imageUrl,
+      });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <main className="min-h-screen bg-zinc-50 text-zinc-900">
+      <form
+        onSubmit={(event) => void submit(event)}
+        className="mx-auto flex min-h-dvh max-w-lg flex-col px-4 pt-[max(1.5rem,env(safe-area-inset-top))] pb-[max(1.5rem,env(safe-area-inset-bottom))]"
+      >
+        <div className="flex items-center justify-between">
+          <h1 className="text-xl font-semibold">No barcode</h1>
+          <button
+            type="button"
+            onClick={onCancel}
+            className="rounded-lg px-3 py-2 text-base text-zinc-500"
+          >
+            Cancel
+          </button>
+        </div>
+        <p className="mt-2 text-sm text-zinc-500">
+          Packs and promos. Search existing stock by name so you restock the
+          same UPC.
+        </p>
+
+        <label className="mt-6 block text-sm text-zinc-500" htmlFor="nb-name">
+          Name
+        </label>
+        <input
+          id="nb-name"
+          value={name}
+          onChange={(event) => {
+            setName(event.target.value);
+            setPicked(null);
+            setConfirmNew(false);
+            setError("");
+          }}
+          placeholder="30th Celebration Pack"
+          className="mt-1 w-full rounded-xl border border-zinc-300 bg-white px-3 py-3 text-lg outline-none focus:border-zinc-900"
+        />
+        {matches.length > 0 && (
+          <ul className="mt-2 overflow-hidden rounded-xl border border-zinc-200 bg-white">
+            {matches.map((product) => (
+              <li key={product.barcode}>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPicked(product);
+                    setName(product.name);
+                    setConfirmNew(false);
+                    setError("");
+                  }}
+                  className={`flex w-full items-center justify-between px-3 py-2 text-left text-sm ${
+                    picked?.barcode === product.barcode
+                      ? "bg-sky-50"
+                      : "hover:bg-zinc-50"
+                  }`}
+                >
+                  <span>{product.name}</span>
+                  <span className="text-xs text-zinc-400">
+                    {product.sku || product.barcode}
+                  </span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+        {exact && !picked && (
+          <p className="mt-2 text-sm text-zinc-600">
+            Exact name match — this will restock {exact.barcode}.
+          </p>
+        )}
+        {similar.length > 0 && !exact && !picked && (
+          <div className="mt-3 rounded-xl bg-amber-50 px-3 py-2 text-sm text-amber-900">
+            Similar names already exist. Pick one, or confirm this is a new
+            product.
+            <button
+              type="button"
+              onClick={() => setConfirmNew(true)}
+              className="mt-2 block rounded-lg border border-amber-300 bg-white px-3 py-1.5 text-sm font-medium"
+            >
+              Create new
+            </button>
+            {confirmNew && (
+              <p className="mt-2 text-xs">Will create a new UPC/SKU.</p>
+            )}
+          </div>
+        )}
+
+        <label className="mt-5 block text-sm text-zinc-500" htmlFor="nb-photo">
+          Picture
+        </label>
+        <input
+          id="nb-photo"
+          type="file"
+          accept="image/*"
+          onChange={(event) => {
+            const file = event.target.files?.[0];
+            if (!file) return;
+            void compressImageToJpegDataUrl(file)
+              .then(setImageUrl)
+              .catch(() => setError("Couldn't compress that picture."));
+          }}
+          className="mt-1 block w-full text-sm"
+        />
+        {imageUrl && (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img
+            src={imageUrl}
+            alt=""
+            className="mt-2 h-24 w-24 rounded-xl object-contain ring-1 ring-zinc-200"
+          />
+        )}
+
+        <label className="mt-5 block text-sm text-zinc-500" htmlFor="nb-qty">
+          Quantity
+        </label>
+        <input
+          id="nb-qty"
+          inputMode="numeric"
+          value={quantity}
+          onChange={(event) => setQuantity(event.target.value)}
+          className="mt-1 w-full rounded-xl border border-zinc-300 bg-white px-3 py-3 text-lg outline-none focus:border-zinc-900"
+        />
+
+        <label className="mt-5 block text-sm text-zinc-500" htmlFor="nb-price">
+          Price each
+        </label>
+        <input
+          id="nb-price"
+          inputMode="decimal"
+          value={price}
+          onChange={(event) => setPrice(event.target.value)}
+          placeholder="7.00"
+          className="mt-1 w-full rounded-xl border border-zinc-300 bg-white px-3 py-3 text-lg outline-none focus:border-zinc-900"
+        />
+
+        {error && <p className="mt-4 text-sm text-red-600">{error}</p>}
+
+        <button
+          type="submit"
+          disabled={busy}
+          className="mt-auto rounded-2xl bg-zinc-900 py-4 text-base font-medium text-white disabled:bg-zinc-300"
+        >
+          Add to stack
+        </button>
+      </form>
+    </main>
   );
 }

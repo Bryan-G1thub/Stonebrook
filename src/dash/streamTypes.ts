@@ -5,9 +5,12 @@ export type CostLine = {
   amount: number;
   /** Pack / promo count (streamer enters this). */
   qty?: number;
-  /** Dollars each (team sets this). */
+  /** Dollars each (legacy packPrices). */
   unitPrice?: number;
   preset?: boolean;
+  /** Break pack cost came from inventory FIFO, not a typed unit price. */
+  fifo?: boolean;
+  fifoCostCents?: number;
 };
 
 export type Round = {
@@ -24,6 +27,10 @@ export type Round = {
   /** Same # used again (new listing / reused number) — needs a human look. */
   duplicate?: boolean;
   duplicateNote?: string | null;
+  /** Qty already consumed from inventory for each preset line. */
+  inventoryApplied?: Record<string, number>;
+  /** Barcode that was consumed for each preset line. */
+  inventorySkus?: Record<string, string>;
 };
 
 export type OrderStatus = "paid" | "pending" | "failed";

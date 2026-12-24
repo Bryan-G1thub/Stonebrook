@@ -19,7 +19,6 @@ import {
   toggleManualSale,
   updateCostAmount,
   updateFee,
-  updatePackPrice,
   watchStream,
   watchTikTokStatus,
   type TikTokUiStatus,
@@ -29,7 +28,8 @@ import {
   downloadSpinsCsv,
 } from "@/dash/exportSpins";
 import { SPINS_PER_BREAK } from "@/dash/orderKind";
-import { PRESET_COSTS, type BreakStream } from "@/dash/streamTypes";
+import { type BreakStream } from "@/dash/streamTypes";
+import PackSkuMatch from "./PackSkuMatch";
 
 function toDatetimeLocalValue(ms: number) {
   const local = new Date(ms - new Date(ms).getTimezoneOffset() * 60_000);
@@ -397,46 +397,9 @@ export default function StreamBoard({ streamId }: { streamId: string }) {
             ))}
           </div>
 
-          <div className="mt-4 border-t border-zinc-100 pt-4">
-            <p className="text-xs font-medium tracking-wide text-zinc-400 uppercase">
-              Pack $/each — all breaks
-            </p>
-            <p className="mt-1 text-xs text-zinc-500">
-              Universal prices. Streamer enters qty per break; cost = qty × these.
-            </p>
-            <div className="mt-3 grid gap-2 sm:grid-cols-2">
-              {PRESET_COSTS.map((name) => (
-                <label
-                  key={name}
-                  className="flex items-center gap-3 text-sm text-zinc-700"
-                >
-                  <span className="min-w-0 flex-1 truncate">{name}</span>
-                  <span className="inline-flex items-center rounded-lg border border-zinc-300 bg-white focus-within:border-zinc-900">
-                    <span className="pl-2 text-sm text-zinc-400" aria-hidden>
-                      $
-                    </span>
-                    <input
-                      type="number"
-                      inputMode="decimal"
-                      disabled={!live}
-                      defaultValue={stream.packPrices?.[name] || ""}
-                      key={`price-${name}-${stream.packPrices?.[name] ?? 0}`}
-                      onBlur={(event) =>
-                        void updatePackPrice(
-                          stream.id,
-                          name,
-                          Number(event.target.value),
-                        )
-                      }
-                      className="w-16 border-0 bg-transparent py-1.5 pr-2 text-right text-sm outline-none disabled:bg-zinc-100"
-                      placeholder="0"
-                    />
-                  </span>
-                </label>
-              ))}
-            </div>
-          </div>
         </section>
+
+        <PackSkuMatch />
 
         <div className="mt-4 grid gap-4 lg:grid-cols-[1.3fr_1fr]">
           <section className="rounded-2xl border border-zinc-200 bg-white p-4 sm:p-5">
@@ -493,10 +456,7 @@ export default function StreamBoard({ streamId }: { streamId: string }) {
                 .filter((line) => line.preset)
                 .map((line) => {
                   const qty = Math.max(0, Number(line.qty) || 0);
-                  const unit = Math.max(
-                    0,
-                    Number(stream.packPrices?.[line.name] ?? line.unitPrice) || 0,
-                  );
+                  const total = Math.max(0, Number(line.amount) || 0);
                   return (
                     <div key={line.id} className="flex items-center gap-2">
                       <span className="min-w-0 flex-1 truncate text-sm">
@@ -506,7 +466,7 @@ export default function StreamBoard({ streamId }: { streamId: string }) {
                         {qty || "—"}
                       </span>
                       <span className="w-16 text-right text-sm tabular-nums text-zinc-800">
-                        {money(Math.round(qty * unit * 100) / 100)}
+                        {money(total)}
                       </span>
                       <span className="w-6" aria-hidden />
                     </div>

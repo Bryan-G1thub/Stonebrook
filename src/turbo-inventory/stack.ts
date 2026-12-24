@@ -36,7 +36,11 @@ export function costOfNextUnit(lot: Lot) {
 
 export function stockCostCents(lots: Lot[]) {
   return lots.reduce((sum, lot) => {
-    if (lot.quantity === 0) return sum;
+    if (lot.quantity === 0 || lot.remaining <= 0) return sum;
     return sum + Math.round((lot.totalCostCents * lot.remaining) / lot.quantity);
   }, 0);
+}
+
+export function shortageLot(lots: Lot[], barcode: string) {
+  return lots.find((lot) => lot.barcode === barcode && lot.shortage) ?? null;
 }

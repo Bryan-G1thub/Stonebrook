@@ -1,95 +1,32 @@
-import { doc, setDoc } from "firebase/firestore";
+import { doc, getDoc, runTransaction } from "firebase/firestore";
+import { turboWorkspaceId } from "@/dash/workspace";
 import { inventoryDb } from "./firebase";
+import {
+  hasInventory,
+  inventoryPayload,
+  parseDatabase,
+} from "./parse";
 import {
   emptyDatabase,
   type InventoryDatabase,
-  type Lot,
   type Product,
-  type Sale,
 } from "./types";
 
-const STORAGE_KEY = "turbo-inventory:v1";
-let activeUid: string | null = null;
+export { hasInventory, parseDatabase } from "./parse";
 
-export function setActiveInventoryUser(uid: string | null) {
-  activeUid = uid;
-}
+const STORAGE_KEY = "turbo-inventory:v1";
 
 function isBrowser() {
   return typeof window !== "undefined";
 }
 
-function isProduct(value: unknown): value is Product {
-  if (!value || typeof value !== "object") return false;
-  const product = value as Product;
-  if (
-    typeof product.barcode !== "string" ||
-    product.barcode.trim().length === 0 ||
-    typeof product.name !== "string" ||
-    typeof product.updatedAt !== "string"
-  ) {
-    return false;
-  }
-  if (
-    product.imageUrl != null &&
-    typeof product.imageUrl !== "string"
-  ) {
-    return false;
-  }
-  return true;
-}
-
-function isSale(value: unknown): value is Sale {
-  if (!value || typeof value !== "object") return false;
-  const sale = value as Sale;
-  return (
-    typeof sale.id === "string" &&
-    typeof sale.barcode === "string" &&
-    typeof sale.lotId === "string" &&
-    Number.isInteger(sale.unitCostCents) &&
-    sale.unitCostCents >= 0 &&
-    typeof sale.stream === "string" &&
-    sale.stream.trim().length > 0 &&
-    typeof sale.soldAt === "string"
-  );
-}
-
-function isLot(value: unknown): value is Lot {
-  if (!value || typeof value !== "object") return false;
-  const lot = value as Lot;
-  return (
-    typeof lot.id === "string" &&
-    typeof lot.barcode === "string" &&
-    Number.isInteger(lot.quantity) &&
-    lot.quantity > 0 &&
-    Number.isInteger(lot.remaining) &&
-    lot.remaining >= 0 &&
-    lot.remaining <= lot.quantity &&
-    Number.isInteger(lot.totalCostCents) &&
-    lot.totalCostCents >= 0 &&
-    typeof lot.createdAt === "string"
-  );
-}
-
-export function parseDatabase(value: unknown): InventoryDatabase {
-  if (!value || typeof value !== "object") return emptyDatabase();
-  const parsed = value as Partial<InventoryDatabase>;
-  return {
-    products: Array.isArray(parsed.products) ? parsed.products.filter(isProduct) : [],
-    lots: Array.isArray(parsed.lots) ? parsed.lots.filter(isLot) : [],
-    sales: Array.isArray(parsed.sales) ? parsed.sales.filter(isSale) : [],
-    channels: Array.isArray(parsed.channels)
-      ? parsed.channels.filter((channel): channel is string => typeof channel === "string" && channel.trim().length > 0)
-      : [],
-  };
-}
-
-export function hasInventory(database: InventoryDatabase) {
-  return (
-    database.products.length > 0 ||
-    database.lots.length > 0 ||
-    database.sales.length > 0 ||
-    database.channels.length > 0
+export function sharedStockRef() {
+  return doc(
+    inventoryDb(),
+    "workspaces",
+    turboWorkspaceId(),
+    "inventory",
+    "stock",
   );
 }
 
@@ -111,21 +48,67 @@ export function cacheDatabaseLocally(database: InventoryDatabase) {
   localStorage.setItem(STORAGE_KEY, JSON.stringify(parseDatabase(database)));
 }
 
+export async function transactDatabase(
+  recipe: (current: InventoryDatabase) => InventoryDatabase,
+): Promise<InventoryDatabase> {
+  const ref = sharedStockRef();
+  const next = await runTransaction(inventoryDb(), async (tx) => {
+    const snap = await tx.get(ref);
+    const current = snap.exists() ? parseDatabase(snap.data()) : emptyDatabase();
+    const updated = parseDatabase(recipe(current));
+    tx.set(ref, {
+      ...inventoryPayload(updated),
+      updatedAt: new Date().toISOString(),
+    });
+    return updated;
+  });
+  cacheDatabaseLocally(next);
+  return next;
+}
+
+/** @deprecated use transactDatabase — kept so old call sites fail loudly if missed */
 export function saveDatabase(database: InventoryDatabase) {
-  if (!isBrowser()) return;
-  const stored = parseDatabase(database);
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(stored));
-  if (!activeUid) return;
-  void setDoc(doc(inventoryDb(), "inventories", activeUid), {
-    ...stored,
-    updatedAt: new Date().toISOString(),
+  cacheDatabaseLocally(database);
+  void transactDatabase(() => database);
+}
+
+export async function migrateSharedInventory(uid: string) {
+  const ref = sharedStockRef();
+  const sharedSnap = await getDoc(ref);
+  const shared = sharedSnap.exists()
+    ? parseDatabase(sharedSnap.data())
+    : emptyDatabase();
+  if (hasInventory(shared)) return shared;
+
+  const personalSnap = await getDoc(doc(inventoryDb(), "inventories", uid));
+  let source = personalSnap.exists()
+    ? parseDatabase(personalSnap.data())
+    : emptyDatabase();
+  if (!hasInventory(source)) source = loadDatabase();
+  if (!hasInventory(source)) return shared;
+
+  return runTransaction(inventoryDb(), async (tx) => {
+    const again = await tx.get(ref);
+    const current = again.exists()
+      ? parseDatabase(again.data())
+      : emptyDatabase();
+    if (hasInventory(current)) return current;
+    tx.set(ref, {
+      ...inventoryPayload(source),
+      updatedAt: new Date().toISOString(),
+      migratedFrom: uid,
+    });
+    return source;
   });
 }
 
 export function rememberChannel(channels: string[], channel: string) {
   const name = channel.trim();
   if (!name) return channels;
-  return [name, ...channels.filter((entry) => entry.toLowerCase() !== name.toLowerCase())].slice(0, 12);
+  return [
+    name,
+    ...channels.filter((entry) => entry.toLowerCase() !== name.toLowerCase()),
+  ].slice(0, 12);
 }
 
 export function generateId() {
@@ -137,6 +120,7 @@ export function upsertProduct(
   barcode: string,
   name: string,
   imageUrl?: string | null,
+  sku?: string | null,
 ) {
   const updatedAt = new Date().toISOString();
   const exists = products.some((product) => product.barcode === barcode);
@@ -148,6 +132,7 @@ export function upsertProduct(
         name,
         updatedAt,
         ...(imageUrl ? { imageUrl } : {}),
+        ...(sku ? { sku } : {}),
       },
     ];
   }
@@ -157,9 +142,8 @@ export function upsertProduct(
       ...product,
       name,
       updatedAt,
-      ...(imageUrl !== undefined
-        ? { imageUrl: imageUrl || null }
-        : {}),
+      ...(imageUrl !== undefined ? { imageUrl: imageUrl || null } : {}),
+      ...(sku ? { sku } : {}),
     };
   });
 }
