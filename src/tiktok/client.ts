@@ -2,7 +2,7 @@ import { createHmac } from "crypto";
 import { breakLabel, parseBreakNumber } from "@/dash/breakNumber";
 import { isGiveawayTitle } from "@/dash/orderKind";
 import type { BreakStream, Round, StreamOrder } from "@/dash/streamTypes";
-import { makePresetCosts, newId } from "@/dash/streamParse";
+import { copyCostLines, newId } from "@/dash/streamParse";
 import { tiktokConfig } from "./config";
 import type {
   IngestOrder,
@@ -272,14 +272,14 @@ function ensureBreakRound(
 ): { rounds: Round[]; round: Round } {
   const existing = rounds.find((round) => round.breakNumber === breakNumber);
   if (!existing) {
-    const costs = makePresetCosts().map((line) => {
-      const unitPrice = Math.max(0, Number(packPrices?.[line.name]) || 0);
-      return {
-        ...line,
-        unitPrice,
-        amount: 0,
-      };
-    });
+    const previous =
+      [...rounds]
+        .reverse()
+        .find((item) => item.costs.some((line) => line.preset && line.barcode)) ||
+      [...rounds]
+        .reverse()
+        .find((item) => item.costs.some((line) => line.preset));
+    const costs = copyCostLines(previous?.costs);
     const round: Round = {
       id: newId(),
       name: breakLabel(breakNumber),

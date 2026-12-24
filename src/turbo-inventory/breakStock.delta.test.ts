@@ -39,15 +39,7 @@ function save(
     streamName: "Friday 5PM",
     roundId: "r1",
     breakLabel: "#302",
-    packs: {
-      [PRESET]: qty,
-      "Classic Collection Pack": 0,
-      "Espeon Promo": 0,
-      "Umbreon Promo": 0,
-      "Pikachu Day Promo": 0,
-      "Pikachu Night Promo": 0,
-    },
-    packSkus: { [PRESET]: BARCODE },
+    pulls: [{ barcode: BARCODE, name: PRESET, qty }],
     inventoryApplied: applied,
     inventorySkus: skus,
     soldAt: new Date().toISOString(),
@@ -102,6 +94,27 @@ const afterBack20 = save(
 if (unitsOnHand(afterBack20.database.lots, BARCODE) !== 5) {
   throw new Error(
     `correct to 20 expected 5 left, got ${unitsOnHand(afterBack20.database.lots, BARCODE)}`,
+  );
+}
+
+const legacy = save(afterBack20.database, 20, { [PRESET]: 20 }, { [PRESET]: BARCODE });
+if (unitsOnHand(legacy.database.lots, BARCODE) !== 5) {
+  throw new Error("legacy name-keyed applied qty must not consume again");
+}
+
+const removed = applyRoundPacks(legacy.database, {
+  streamId: "s1",
+  streamName: "Friday 5PM",
+  roundId: "r1",
+  breakLabel: "#302",
+  pulls: [],
+  inventoryApplied: legacy.inventoryApplied,
+  inventorySkus: legacy.inventorySkus,
+  soldAt: new Date().toISOString(),
+});
+if (unitsOnHand(removed.database.lots, BARCODE) !== 25) {
+  throw new Error(
+    `removing product expected 25 back, got ${unitsOnHand(removed.database.lots, BARCODE)}`,
   );
 }
 

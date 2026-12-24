@@ -19,6 +19,23 @@ export function nameIncludesQuery(name: string, query: string) {
   return normalizeProductName(name).includes(needle);
 }
 
+/** Loose search across name, UPC, and SKU. Tokens can match in any order. */
+export function looseInventoryMatch(
+  product: { name: string; barcode: string; sku?: string | null },
+  query: string,
+) {
+  const raw = query.trim().toLowerCase();
+  if (!raw) return true;
+  const hay = `${product.name} ${product.barcode} ${product.sku || ""}`;
+  const normalizedHay = normalizeProductName(hay);
+  const needle = normalizeProductName(query);
+  if (needle && normalizedHay.includes(needle)) return true;
+  if (product.barcode.toLowerCase().includes(raw)) return true;
+  if ((product.sku || "").toLowerCase().includes(raw)) return true;
+  const tokens = needle.split(" ").filter(Boolean);
+  return tokens.length > 0 && tokens.every((token) => normalizedHay.includes(token));
+}
+
 export function namesSimilar(a: string, b: string) {
   const left = normalizeProductName(a);
   const right = normalizeProductName(b);

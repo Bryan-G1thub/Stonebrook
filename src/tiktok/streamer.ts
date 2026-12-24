@@ -7,10 +7,11 @@ import {
   ensurePresetCostLines,
   newId,
   parseStream,
+  streamerCountLines,
 } from "@/dash/streamParse";
-import { PRESET_COSTS, type BreakStream } from "@/dash/streamTypes";
+import { type BreakStream, type CostLine } from "@/dash/streamTypes";
 import { turboWorkspaceId } from "@/dash/workspace";
-import { applyRoundPacks } from "@/turbo-inventory/breakStock";
+import { applyRoundPacks, type BreakPull } from "@/turbo-inventory/breakStock";
 import { inventoryPayload, parseDatabase } from "@/turbo-inventory/parse";
 import { adminConfigured, adminDb } from "./admin";
 import { findLiveStream } from "./store";
@@ -25,6 +26,18 @@ export function streamerKeyConfigured() {
   return Boolean(process.env.STREAMER_KEY?.trim());
 }
 
+function packKey(line: CostLine) {
+  return line.id;
+}
+
+function stampLegacyBarcodes(costs: CostLine[], packSkus: Record<string, string>) {
+  return costs.map((line) => {
+    if (!line.preset || line.barcode) return line;
+    const mapped = (packSkus[line.name] || "").trim();
+    return mapped ? { ...line, barcode: mapped } : line;
+  });
+}
+
 /** Public streamer hub payload — sales + pack counts only. */
 export function toStreamerView(stream: BreakStream) {
   const summary = summarizeStream(stream);
@@ -35,19 +48,15 @@ export function toStreamerView(stream: BreakStream) {
     start: stream.start,
     salesTotal: summary.totals.rev,
     spinsPerBreak: SPINS_PER_BREAK,
-    packNames: [...PRESET_COSTS],
     breaks: summary.rounds
       .slice()
       .sort((a, b) => (a.breakNumber || 0) - (b.breakNumber || 0))
       .map((round) => {
-        const costs = ensurePresetCostLines(round.costs);
-        const packs = PRESET_COSTS.map((name) => {
-          const line = costs.find((c) => c.name === name && c.preset);
-          return {
-            name,
-            qty: Math.max(0, Number(line?.qty) || 0),
-          };
-        });
+        const packs = streamerCountLines(round.costs).map((line) => ({
+          key: packKey(line),
+          name: line.name,
+          qty: Math.max(0, Number(line.qty) || 0),
+        }));
         return {
           id: round.id,
           label:
@@ -107,6 +116,43 @@ export async function setLiveBreakPacks(
     const round = live.rounds.find((entry) => entry.id === roundId);
     if (!round) throw new Error("Break not found");
 
+    const stamped = stampLegacyBarcodes(
+      ensurePresetCostLines(round.costs),
+      packSkus,
+    );
+    const countLines = streamerCountLines(stamped);
+    const pulls: BreakPull[] = [];
+    const lastUnmapped: {
+      presetName: string;
+      qty: number;
+      streamId: string;
+      roundId: string;
+      at: string;
+    }[] = [];
+    const soldAt = new Date().toISOString();
+
+    for (const line of countLines) {
+      const key = packKey(line);
+      const qty = Math.max(
+        0,
+        Math.floor(
+          Number(packs[key] ?? packs[line.barcode || ""] ?? packs[line.name] ?? line.qty) ||
+            0,
+        ),
+      );
+      if (line.barcode) {
+        pulls.push({ barcode: line.barcode, name: line.name, qty });
+      } else if (qty > 0) {
+        lastUnmapped.push({
+          presetName: line.name,
+          qty,
+          streamId: live.id,
+          roundId,
+          at: soldAt,
+        });
+      }
+    }
+
     const label =
       round.breakNumber != null ? breakLabel(round.breakNumber) : round.name;
     const applied = applyRoundPacks(inventory, {
@@ -114,22 +160,35 @@ export async function setLiveBreakPacks(
       streamName: live.name,
       roundId,
       breakLabel: label,
-      packs,
-      packSkus,
+      pulls,
       inventoryApplied: round.inventoryApplied,
       inventorySkus: round.inventorySkus,
+      soldAt,
     });
 
     const rounds = live.rounds.map((entry) => {
       if (entry.id !== roundId) return entry;
-      let costs = ensurePresetCostLines(entry.costs);
+      let costs = stampLegacyBarcodes(
+        ensurePresetCostLines(entry.costs),
+        packSkus,
+      );
       costs = costs.filter(
         (line) => !(line.name === "Break cost" && !line.preset),
       );
       costs = costs.map((line) => {
-        if (!line.preset || !(line.name in packs)) return line;
-        const qty = Math.max(0, Math.floor(Number(packs[line.name]) || 0));
-        const cost = applied.lineCosts[line.name];
+        if (!line.preset) return line;
+        const key = packKey(line);
+        const qty = Math.max(
+          0,
+          Math.floor(
+            Number(
+              packs[key] ?? packs[line.barcode || ""] ?? packs[line.name] ?? line.qty,
+            ) || 0,
+          ),
+        );
+        const cost = line.barcode
+          ? applied.lineCosts[line.barcode]
+          : undefined;
         if (cost?.mapped) {
           return {
             ...line,
@@ -174,7 +233,7 @@ export async function setLiveBreakPacks(
     tx.set(
       metaRef,
       {
-        lastUnmapped: applied.lastUnmapped,
+        lastUnmapped: [...applied.lastUnmapped, ...lastUnmapped],
         updatedAt: FieldValue.serverTimestamp(),
       },
       { merge: true },

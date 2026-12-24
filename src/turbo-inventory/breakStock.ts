@@ -1,7 +1,6 @@
 import { barcodesMatch } from "./barcode";
 import { bottomLot, costOfNextUnit, unitsOnHand } from "./stack";
 import type { InventoryDatabase, Lot, Sale, ShortageEvent } from "./types";
-import { PRESET_COSTS } from "@/dash/streamTypes";
 
 export type PackSkus = Record<string, string>;
 
@@ -175,18 +174,12 @@ export function consumeBreakUnits(
   };
 }
 
-function matchingBreakSales(
-  sales: Sale[],
-  roundId: string,
-  barcode: string,
-  presetName: string,
-) {
+function matchingBreakSales(sales: Sale[], roundId: string, barcode: string) {
   return sales
     .filter(
       (sale) =>
         sale.kind === "break" &&
         sale.roundId === roundId &&
-        sale.presetName === presetName &&
         barcodesMatch(sale.barcode, barcode),
     )
     .sort((a, b) => b.soldAt.localeCompare(a.soldAt) || b.id.localeCompare(a.id));
@@ -202,12 +195,8 @@ export function restoreBreakUnits(
 ): { database: InventoryDatabase; fifoCostCents: number } {
   const qtyWanted = Math.max(0, Math.floor(qty));
   const barcode = storedBarcode(database, barcodeRaw);
-  const newest = matchingBreakSales(
-    database.sales,
-    roundId,
-    barcode,
-    presetName,
-  );
+  void presetName;
+  const newest = matchingBreakSales(database.sales, roundId, barcode);
   const restore = newest.slice(0, qtyWanted);
   const restoreIds = new Set(restore.map((sale) => sale.id));
   let lots = database.lots.slice();
@@ -222,7 +211,7 @@ export function restoreBreakUnits(
     if (event.barcode !== barcode) return true;
     return unitsOnHand(lots, barcode) < 0;
   });
-  const remainingSales = matchingBreakSales(sales, roundId, barcode, presetName);
+  const remainingSales = matchingBreakSales(sales, roundId, barcode);
   const fifoCostCents = remainingSales.reduce(
     (sum, sale) => sum + sale.unitCostCents,
     0,
@@ -237,21 +226,27 @@ export function fifoCostForLine(
   database: InventoryDatabase,
   roundId: string,
   barcode: string,
-  presetName: string,
+  presetName?: string,
 ) {
-  return matchingBreakSales(database.sales, roundId, barcode, presetName).reduce(
+  void presetName;
+  return matchingBreakSales(database.sales, roundId, barcode).reduce(
     (sum, sale) => sum + sale.unitCostCents,
     0,
   );
 }
+
+export type BreakPull = {
+  barcode: string;
+  name: string;
+  qty: number;
+};
 
 export type ApplyRoundInput = {
   streamId: string;
   streamName: string;
   roundId: string;
   breakLabel: string;
-  packs: Record<string, number>;
-  packSkus: PackSkus;
+  pulls: BreakPull[];
   inventoryApplied?: Record<string, number>;
   inventorySkus?: Record<string, string>;
   soldAt?: string;
@@ -266,91 +261,103 @@ export type ApplyRoundResult = {
   shortages: ShortageEvent[];
 };
 
+function appliedQty(
+  applied: Record<string, number> | undefined,
+  skus: Record<string, string> | undefined,
+  barcode: string,
+  name: string,
+) {
+  if (applied && applied[barcode] != null) {
+    return Math.max(0, Math.floor(Number(applied[barcode]) || 0));
+  }
+  if (applied && applied[name] != null) {
+    return Math.max(0, Math.floor(Number(applied[name]) || 0));
+  }
+  if (skus && applied) {
+    for (const [key, mapped] of Object.entries(skus)) {
+      if (mapped === barcode && applied[key] != null) {
+        return Math.max(0, Math.floor(Number(applied[key]) || 0));
+      }
+    }
+  }
+  return 0;
+}
+
 export function applyRoundPacks(
   database: InventoryDatabase,
   input: ApplyRoundInput,
 ): ApplyRoundResult {
   const soldAt = input.soldAt || new Date().toISOString();
   let next = database;
-  const inventoryApplied: Record<string, number> = {
+  const previousApplied: Record<string, number> = {
     ...(input.inventoryApplied || {}),
   };
-  const inventorySkus: Record<string, string> = {
+  const previousSkus: Record<string, string> = {
     ...(input.inventorySkus || {}),
   };
+  const inventoryApplied: Record<string, number> = {};
+  const inventorySkus: Record<string, string> = {};
   const lineCosts: Record<string, { fifoCostCents: number; mapped: boolean }> =
     {};
   const lastUnmapped: LastUnmapped[] = [];
   const shortages: ShortageEvent[] = [];
+  const seen = new Set<string>();
 
-  for (const presetName of PRESET_COSTS) {
-    const newQty = Math.max(0, Math.floor(Number(input.packs[presetName]) || 0));
-    const mapped = (input.packSkus[presetName] || "").trim();
-    const prevSku = (inventorySkus[presetName] || "").trim();
-    const applied = Math.max(0, Math.floor(Number(inventoryApplied[presetName]) || 0));
-
-    if (!mapped) {
-      if (newQty > 0) {
-        lastUnmapped.push({
-          presetName,
-          qty: newQty,
-          streamId: input.streamId,
-          roundId: input.roundId,
-          at: soldAt,
-        });
-      }
-      lineCosts[presetName] = { fifoCostCents: 0, mapped: false };
-      continue;
-    }
-
+  for (const pull of input.pulls) {
+    const barcode = pull.barcode.trim();
+    const name = pull.name.trim() || barcode;
+    if (!barcode || seen.has(barcode)) continue;
+    seen.add(barcode);
+    const newQty = Math.max(0, Math.floor(Number(pull.qty) || 0));
+    const already = appliedQty(previousApplied, previousSkus, barcode, name);
     const ctx = {
       streamId: input.streamId,
       streamName: input.streamName,
       roundId: input.roundId,
       breakLabel: input.breakLabel,
-      presetName,
+      presetName: name,
       soldAt,
     };
-
-    if (prevSku && prevSku !== mapped && applied > 0) {
-      const restored = restoreBreakUnits(
-        next,
-        prevSku,
-        applied,
-        input.roundId,
-        presetName,
-      );
-      next = restored.database;
-      inventoryApplied[presetName] = 0;
-    }
-
-    const already = Math.max(
-      0,
-      Math.floor(Number(inventoryApplied[presetName]) || 0),
-    );
     const delta = newQty - already;
-
     if (delta > 0) {
-      const consumed = consumeBreakUnits(next, mapped, delta, ctx);
+      const consumed = consumeBreakUnits(next, barcode, delta, ctx);
       next = consumed.database;
       if (consumed.shortage) shortages.push(consumed.shortage);
     } else if (delta < 0) {
       const restored = restoreBreakUnits(
         next,
-        mapped,
+        barcode,
         -delta,
         input.roundId,
-        presetName,
+        name,
       );
       next = restored.database;
     }
-
-    inventoryApplied[presetName] = newQty;
-    inventorySkus[presetName] = mapped;
-    lineCosts[presetName] = {
-      fifoCostCents: fifoCostForLine(next, input.roundId, mapped, presetName),
+    inventoryApplied[barcode] = newQty;
+    inventorySkus[barcode] = barcode;
+    lineCosts[barcode] = {
+      fifoCostCents: fifoCostForLine(next, input.roundId, barcode),
       mapped: true,
     };
+  }
+
+  // Products removed from the break: restore whatever was already consumed.
+  const restoredBarcodes = new Set<string>();
+  for (const [key, applied] of Object.entries(previousApplied)) {
+    const barcode = (previousSkus[key] || key).trim();
+    if (!barcode || seen.has(barcode) || restoredBarcodes.has(barcode)) continue;
+    restoredBarcodes.add(barcode);
+    const qty = Math.max(0, Math.floor(Number(applied) || 0));
+    if (qty > 0) {
+      const restored = restoreBreakUnits(
+        next,
+        barcode,
+        qty,
+        input.roundId,
+        key,
+      );
+      next = restored.database;
+    }
   }
 
   return {

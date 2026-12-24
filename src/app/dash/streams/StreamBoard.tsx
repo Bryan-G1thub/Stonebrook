@@ -29,7 +29,7 @@ import {
 } from "@/dash/exportSpins";
 import { SPINS_PER_BREAK } from "@/dash/orderKind";
 import { type BreakStream } from "@/dash/streamTypes";
-import PackSkuMatch from "./PackSkuMatch";
+import BreakStockPicker from "./BreakStockPicker";
 
 function toDatetimeLocalValue(ms: number) {
   const local = new Date(ms - new Date(ms).getTimezoneOffset() * 60_000);
@@ -399,7 +399,12 @@ export default function StreamBoard({ streamId }: { streamId: string }) {
 
         </section>
 
-        <PackSkuMatch />
+        <BreakStockPicker
+          streamId={stream.id}
+          roundId={activeRound.id}
+          costs={activeRound.costs}
+          live={live}
+        />
 
         <div className="mt-4 grid gap-4 lg:grid-cols-[1.3fr_1fr]">
           <section className="rounded-2xl border border-zinc-200 bg-white p-4 sm:p-5">
@@ -452,26 +457,32 @@ export default function StreamBoard({ streamId }: { streamId: string }) {
                 <span className="w-16 text-right">Total</span>
                 <span className="w-6" aria-hidden />
               </div>
-              {activeRound.costs
-                .filter((line) => line.preset)
-                .map((line) => {
-                  const qty = Math.max(0, Number(line.qty) || 0);
-                  const total = Math.max(0, Number(line.amount) || 0);
-                  return (
-                    <div key={line.id} className="flex items-center gap-2">
-                      <span className="min-w-0 flex-1 truncate text-sm">
-                        {line.name}
-                      </span>
-                      <span className="w-14 text-right text-sm tabular-nums text-zinc-600">
-                        {qty || "—"}
-                      </span>
-                      <span className="w-16 text-right text-sm tabular-nums text-zinc-800">
-                        {money(total)}
-                      </span>
-                      <span className="w-6" aria-hidden />
-                    </div>
-                  );
-                })}
+              {activeRound.costs.filter((line) => line.preset).length === 0 ? (
+                <p className="text-sm text-zinc-400">
+                  Add products from inventory above. Streamer qty shows up here.
+                </p>
+              ) : (
+                activeRound.costs
+                  .filter((line) => line.preset)
+                  .map((line) => {
+                    const qty = Math.max(0, Number(line.qty) || 0);
+                    const total = Math.max(0, Number(line.amount) || 0);
+                    return (
+                      <div key={line.id} className="flex items-center gap-2">
+                        <span className="min-w-0 flex-1 truncate text-sm">
+                          {line.name}
+                        </span>
+                        <span className="w-14 text-right text-sm tabular-nums text-zinc-600">
+                          {qty || "—"}
+                        </span>
+                        <span className="w-16 text-right text-sm tabular-nums text-zinc-800">
+                          {money(total)}
+                        </span>
+                        <span className="w-6" aria-hidden />
+                      </div>
+                    );
+                  })
+              )}
               {activeRound.costs
                 .filter((line) => !line.preset)
                 .map((line) => (

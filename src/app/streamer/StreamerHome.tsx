@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { money } from "@/dash/streamCalc";
 
-type PackRow = { name: string; qty: number };
+type PackRow = { key: string; name: string; qty: number };
 
 type BreakRow = {
   id: string;
@@ -23,7 +23,6 @@ type StreamView = {
   status: string;
   salesTotal: number;
   spinsPerBreak: number;
-  packNames: string[];
   breaks: BreakRow[];
 };
 
@@ -65,10 +64,12 @@ export default function StreamerHome() {
         setDrafts((prev) => {
           const next = { ...prev };
           for (const row of data.stream!.breaks) {
-            if (next[row.id]) continue;
-            const packDraft: Record<string, string> = {};
+            const packDraft = { ...(next[row.id] || {}) };
             for (const pack of row.packs) {
-              packDraft[pack.name] = pack.qty > 0 ? String(pack.qty) : "";
+              const packKey = pack.key || pack.name;
+              if (packDraft[packKey] == null) {
+                packDraft[packKey] = pack.qty > 0 ? String(pack.qty) : "";
+              }
             }
             next[row.id] = packDraft;
           }
@@ -90,9 +91,11 @@ export default function StreamerHome() {
   const savePacks = async (roundId: string) => {
     if (!key || savingId || !stream) return;
     const draft = drafts[roundId] || {};
+    const row = stream.breaks.find((item) => item.id === roundId);
     const packs: Record<string, number> = {};
-    for (const name of stream.packNames) {
-      packs[name] = Math.max(0, Math.floor(Number(draft[name]) || 0));
+    for (const pack of row?.packs || []) {
+      const packKey = pack.key || pack.name;
+      packs[packKey] = Math.max(0, Math.floor(Number(draft[packKey]) || 0));
     }
     setSavingId(roundId);
     setError(null);
@@ -117,7 +120,7 @@ export default function StreamerHome() {
         if (row) {
           const packDraft: Record<string, string> = {};
           for (const pack of row.packs) {
-            packDraft[pack.name] = pack.qty > 0 ? String(pack.qty) : "";
+            packDraft[pack.key || pack.name] = pack.qty > 0 ? String(pack.qty) : "";
           }
           setDrafts((prev) => ({ ...prev, [roundId]: packDraft }));
         }
@@ -211,42 +214,50 @@ export default function StreamerHome() {
                       <p className="text-xs tracking-wide text-zinc-500 uppercase">
                         What you’re running
                       </p>
-                      {(drafts[row.id]
-                        ? stream.packNames
-                        : row.packs.map((p) => p.name)
-                      ).map((name) => (
-                        <label
-                          key={name}
-                          className="flex items-center gap-3 text-sm text-zinc-300"
+                      {row.packs.length === 0 ? (
+                        <p className="text-sm text-zinc-500">
+                          Team hasn’t added packs to this break yet.
+                        </p>
+                      ) : (
+                        row.packs.map((pack) => {
+                          const key = pack.key || pack.name;
+                          return (
+                            <label
+                              key={key}
+                              className="flex items-center gap-3 text-sm text-zinc-300"
+                            >
+                              <span className="min-w-0 flex-1 leading-snug">
+                                {pack.name}
+                              </span>
+                              <input
+                                inputMode="numeric"
+                                value={drafts[row.id]?.[key] ?? ""}
+                                onChange={(event) =>
+                                  setDrafts((prev) => ({
+                                    ...prev,
+                                    [row.id]: {
+                                      ...(prev[row.id] || {}),
+                                      [key]: event.target.value,
+                                    },
+                                  }))
+                                }
+                                placeholder="0"
+                                className="w-20 rounded-xl border border-zinc-700 bg-zinc-950 px-3 py-2 text-right text-base tabular-nums text-zinc-50 outline-none focus:border-zinc-400"
+                              />
+                            </label>
+                          );
+                        })
+                      )}
+                      {row.packs.length > 0 && (
+                        <button
+                          type="button"
+                          disabled={savingId === row.id}
+                          onClick={() => void savePacks(row.id)}
+                          className="mt-2 w-full rounded-xl bg-zinc-100 py-3 text-sm font-medium text-zinc-900 disabled:opacity-50"
                         >
-                          <span className="min-w-0 flex-1 leading-snug">
-                            {name}
-                          </span>
-                          <input
-                            inputMode="numeric"
-                            value={drafts[row.id]?.[name] ?? ""}
-                            onChange={(event) =>
-                              setDrafts((prev) => ({
-                                ...prev,
-                                [row.id]: {
-                                  ...(prev[row.id] || {}),
-                                  [name]: event.target.value,
-                                },
-                              }))
-                            }
-                            placeholder="0"
-                            className="w-20 rounded-xl border border-zinc-700 bg-zinc-950 px-3 py-2 text-right text-base tabular-nums text-zinc-50 outline-none focus:border-zinc-400"
-                          />
-                        </label>
-                      ))}
-                      <button
-                        type="button"
-                        disabled={savingId === row.id}
-                        onClick={() => void savePacks(row.id)}
-                        className="mt-2 w-full rounded-xl bg-zinc-100 py-3 text-sm font-medium text-zinc-900 disabled:opacity-50"
-                      >
-                        {savingId === row.id ? "Saving…" : "Save packs"}
-                      </button>
+                          {savingId === row.id ? "Saving…" : "Save packs"}
+                        </button>
+                      )}
                     </div>
                   </li>
                 ))

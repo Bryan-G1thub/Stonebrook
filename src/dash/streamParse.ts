@@ -19,14 +19,7 @@ function asMillis(value: unknown) {
 }
 
 function presetCosts(): CostLine[] {
-  return PRESET_COSTS.map((name) => ({
-    id: uid(),
-    name,
-    amount: 0,
-    qty: 0,
-    unitPrice: 0,
-    preset: true,
-  }));
+  return [];
 }
 
 export function costLineTotal(
@@ -100,20 +93,21 @@ export function applyPackPricesToCosts(
   });
 }
 
-/** Make sure every streamer pack line exists on the round. */
+export function isInventoryLine(line: CostLine) {
+  return Boolean(line.preset && line.barcode);
+}
+
+/** Products the streamer counts: inventory pulls if any, else leftover preset lines. */
+export function streamerCountLines(costs: CostLine[]) {
+  const lines = ensurePresetCostLines(costs);
+  const inventory = lines.filter(isInventoryLine);
+  if (inventory.length) return inventory;
+  return lines.filter((line) => line.preset);
+}
+
+/** Normalize pack/inventory lines. Does not inject the old six presets. */
 export function ensurePresetCostLines(costs: CostLine[]): CostLine[] {
   const next = costs.slice();
-  for (const name of PRESET_COSTS) {
-    if (next.some((line) => line.name === name && line.preset)) continue;
-    next.push({
-      id: uid(),
-      name,
-      amount: 0,
-      qty: 0,
-      unitPrice: 0,
-      preset: true,
-    });
-  }
   return next.map((line) => {
     if (!line.preset) return line;
     const qty = Math.max(0, Number(line.qty) || 0);
@@ -228,6 +222,7 @@ function parseRound(raw: Record<string, unknown>): Round | null {
         qty,
         unitPrice,
         preset: !!item.preset,
+        barcode: typeof item.barcode === "string" ? item.barcode : undefined,
         fifo,
         fifoCostCents,
       });
@@ -366,6 +361,9 @@ export function copyCostLines(list?: CostLine[]) {
           qty: 0,
           unitPrice: 0,
           preset: true,
+          barcode: line.barcode,
+          fifo: Boolean(line.barcode),
+          fifoCostCents: 0,
         };
       }
       return {

@@ -8,6 +8,8 @@ export type CostLine = {
   /** Dollars each (legacy packPrices). */
   unitPrice?: number;
   preset?: boolean;
+  /** Inventory UPC/SKU this line pulls from. Hidden from the streamer. */
+  barcode?: string;
   /** Break pack cost came from inventory FIFO, not a typed unit price. */
   fifo?: boolean;
   fifoCostCents?: number;

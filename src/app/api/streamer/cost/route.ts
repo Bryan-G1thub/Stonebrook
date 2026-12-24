@@ -1,5 +1,4 @@
 import { NextRequest, NextResponse } from "next/server";
-import { PRESET_COSTS } from "@/dash/streamTypes";
 import {
   setLiveBreakPacks,
   streamerKeyConfigured,
@@ -30,10 +29,10 @@ export async function POST(req: NextRequest) {
     }
 
     const packs: Record<string, number> = {};
-    for (const name of PRESET_COSTS) {
-      const raw = body.packs?.[name];
-      const qty = Math.max(0, Math.floor(Number(raw) || 0));
-      packs[name] = qty;
+    if (body.packs && typeof body.packs === "object") {
+      for (const [name, raw] of Object.entries(body.packs)) {
+        packs[name] = Math.max(0, Math.floor(Number(raw) || 0));
+      }
     }
 
     const stream = await setLiveBreakPacks(body.roundId, packs);

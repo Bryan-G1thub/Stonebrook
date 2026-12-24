@@ -22,12 +22,14 @@ import {
   copyCostLines,
   emptyPackPrices,
   ensureRoundOne,
-  makePresetCosts,
+  isInventoryLine,
   newId,
   normalizePackPrices,
   parseStream,
 } from "./streamParse";
 import { PRESET_COSTS } from "./streamTypes";
+import { restoreBreakUnits } from "@/turbo-inventory/breakStock";
+import { transactDatabase } from "@/turbo-inventory/storage";
 
 export { parseStream } from "./streamParse";
 export type { BreakStream, StreamSummary } from "./streamTypes";
@@ -375,9 +377,16 @@ export async function startStream(name: string, startedAt?: number | null) {
       : now;
   const roundId = newId();
   const packPrices = emptyPackPrices();
+  let startCosts: ReturnType<typeof copyCostLines> = [];
   if (prev) {
     const prevFull = await getStream(prev.id);
     Object.assign(packPrices, normalizePackPrices(prevFull?.packPrices));
+    const lastLineup = [...(prevFull?.rounds || [])]
+      .reverse()
+      .find((round) => round.costs.some(isInventoryLine));
+    startCosts = copyCostLines(
+      lastLineup?.costs.filter((line) => line.preset && line.barcode),
+    );
   }
   const stream: BreakStream = {
     id: newId(),
@@ -395,7 +404,7 @@ export async function startStream(name: string, startedAt?: number | null) {
         start,
         packs: 0,
         ppp: 0,
-        costs: applyPackPricesToCosts(makePresetCosts(), packPrices),
+        costs: startCosts,
       },
     ],
     orders: {},
@@ -619,6 +628,132 @@ export async function addCost(
           preset: false,
         },
       ],
+    };
+  });
+  await writeStream(stream);
+  return stream;
+}
+
+function appliedForLine(
+  round: Round,
+  line: { barcode?: string; name: string },
+) {
+  const applied = round.inventoryApplied || {};
+  const skus = round.inventorySkus || {};
+  if (line.barcode && applied[line.barcode] != null) {
+    return Math.max(0, Math.floor(Number(applied[line.barcode]) || 0));
+  }
+  if (applied[line.name] != null) {
+    return Math.max(0, Math.floor(Number(applied[line.name]) || 0));
+  }
+  const mapped = line.barcode || skus[line.name];
+  if (mapped) {
+    for (const [key, sku] of Object.entries(skus)) {
+      if (sku === mapped && applied[key] != null) {
+        return Math.max(0, Math.floor(Number(applied[key]) || 0));
+      }
+    }
+  }
+  return 0;
+}
+
+async function restoreRoundLine(round: Round, line: { barcode?: string; name: string }) {
+  const qty = appliedForLine(round, line);
+  const barcode =
+    (line.barcode || round.inventorySkus?.[line.name] || "").trim();
+  if (!barcode || qty <= 0) return;
+  await transactDatabase((database) =>
+    restoreBreakUnits(database, barcode, qty, round.id, line.name).database,
+  );
+}
+
+export async function addBreakProduct(
+  streamId: string,
+  roundId: string,
+  product: { barcode: string; name: string },
+) {
+  const stream = await getStream(streamId);
+  if (!stream || stream.status === "ended") return null;
+  const barcode = product.barcode.trim();
+  const name = product.name.trim() || barcode;
+  if (!barcode) return stream;
+  const round = stream.rounds.find((entry) => entry.id === roundId);
+  if (!round) return stream;
+  if (round.costs.some((line) => line.barcode === barcode)) return stream;
+
+  const strippingLegacy = !round.costs.some(isInventoryLine);
+  if (strippingLegacy) {
+    for (const line of round.costs.filter((item) => item.preset && !item.barcode)) {
+      await restoreRoundLine(round, line);
+    }
+  }
+
+  stream.rounds = stream.rounds.map((entry) => {
+    if (entry.id !== roundId) return entry;
+    const kept = strippingLegacy
+      ? entry.costs.filter((line) => !(line.preset && !line.barcode))
+      : entry.costs;
+    const nextApplied = { ...(entry.inventoryApplied || {}) };
+    const nextSkus = { ...(entry.inventorySkus || {}) };
+    if (strippingLegacy) {
+      for (const line of entry.costs) {
+        if (line.preset && !line.barcode) {
+          delete nextApplied[line.name];
+          delete nextSkus[line.name];
+        }
+      }
+    }
+    return {
+      ...entry,
+      costs: [
+        ...kept,
+        {
+          id: newId(),
+          name,
+          barcode,
+          amount: 0,
+          qty: 0,
+          unitPrice: 0,
+          preset: true,
+          fifo: true,
+          fifoCostCents: 0,
+        },
+      ],
+      inventoryApplied: nextApplied,
+      inventorySkus: nextSkus,
+    };
+  });
+  await writeStream(stream);
+  return stream;
+}
+
+export async function removeBreakProduct(
+  streamId: string,
+  roundId: string,
+  costId: string,
+) {
+  const stream = await getStream(streamId);
+  if (!stream || stream.status === "ended") return null;
+  const round = stream.rounds.find((entry) => entry.id === roundId);
+  if (!round) return stream;
+  const line = round.costs.find((item) => item.id === costId && item.preset);
+  if (!line) return stream;
+  await restoreRoundLine(round, line);
+  stream.rounds = stream.rounds.map((entry) => {
+    if (entry.id !== roundId) return entry;
+    const nextApplied = { ...(entry.inventoryApplied || {}) };
+    const nextSkus = { ...(entry.inventorySkus || {}) };
+    if (line.barcode) {
+      delete nextApplied[line.barcode];
+      delete nextSkus[line.barcode];
+    }
+    delete nextApplied[line.name];
+    delete nextSkus[line.name];
+    return {
+      ...entry,
+      costs: entry.costs.filter((item) => item.id !== costId),
+      inventoryApplied: nextApplied,
+      inventorySkus: nextSkus,
     };
   });
   await writeStream(stream);
