@@ -121,6 +121,7 @@ export function upsertProduct(
   name: string,
   imageUrl?: string | null,
   sku?: string | null,
+  imageManual?: boolean,
 ) {
   const updatedAt = new Date().toISOString();
   const exists = products.some((product) => product.barcode === barcode);
@@ -133,6 +134,7 @@ export function upsertProduct(
         updatedAt,
         ...(imageUrl ? { imageUrl } : {}),
         ...(sku ? { sku } : {}),
+        ...(imageManual ? { imageManual: true } : {}),
       },
     ];
   }
@@ -144,6 +146,7 @@ export function upsertProduct(
       updatedAt,
       ...(imageUrl !== undefined ? { imageUrl: imageUrl || null } : {}),
       ...(sku ? { sku } : {}),
+      ...(imageManual !== undefined ? { imageManual } : {}),
     };
   });
 }

@@ -4,6 +4,8 @@ export type Product = {
   updatedAt: string;
   /** TCGPlayer CDN thumbnail, when we could match the name. */
   imageUrl?: string | null;
+  /** User set or cleared the picture; skip automatic TCG guesses. */
+  imageManual?: boolean;
   /** Internal SKU for no-barcode packs/promos, e.g. SKU-A1B2C3. */
   sku?: string;
 };

@@ -24,6 +24,9 @@ function isProduct(value: unknown): value is Product {
   if (product.sku != null && typeof product.sku !== "string") {
     return false;
   }
+  if (product.imageManual != null && typeof product.imageManual !== "boolean") {
+    return false;
+  }
   return true;
 }
 

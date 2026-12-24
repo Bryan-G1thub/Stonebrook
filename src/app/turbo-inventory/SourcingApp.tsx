@@ -216,6 +216,7 @@ export default function SourcingApp() {
           barcode: code,
           name: product?.name?.trim() || "Unnamed product",
           imageUrl: product?.imageUrl || null,
+          imageManual: Boolean(product?.imageManual),
           sku: product?.sku || null,
           lots,
         };
@@ -298,7 +299,11 @@ export default function SourcingApp() {
     setStep("list");
   };
 
-  const renameProduct = (code: string, name: string) => {
+  const saveProductDetails = (
+    code: string,
+    name: string,
+    imageUrl: string | null,
+  ) => {
     update((current) => {
       const existing = current.products.find((product) => product.barcode === code);
       return {
@@ -307,8 +312,9 @@ export default function SourcingApp() {
           current.products,
           code,
           name,
-          existing?.imageUrl,
+          imageUrl,
           existing?.sku,
+          true,
         ),
       };
     });
@@ -326,6 +332,7 @@ export default function SourcingApp() {
             products: upsertProduct(current.products, code, code, imageUrl),
           };
         }
+        if (existing.imageManual) return current;
         if ((existing.imageUrl || null) === imageUrl) return current;
         return {
           ...current,
@@ -334,6 +341,7 @@ export default function SourcingApp() {
             code,
             existing.name,
             imageUrl,
+            existing.sku,
           ),
         };
       });
@@ -700,9 +708,12 @@ export default function SourcingApp() {
                 barcode={product.barcode}
                 name={product.name}
                 imageUrl={product.imageUrl}
+                imageManual={product.imageManual}
                 sku={product.sku}
                 lots={product.lots}
-                onRename={(name) => renameProduct(product.barcode, name)}
+                onSaveDetails={(name, url) =>
+                  saveProductDetails(product.barcode, name, url)
+                }
                 onImage={(url) => setProductImage(product.barcode, url)}
                 onAddStock={() => {
                   setBarcode(product.barcode);
@@ -1118,9 +1129,10 @@ function ProductStack({
   barcode,
   name,
   imageUrl,
+  imageManual,
   sku,
   lots,
-  onRename,
+  onSaveDetails,
   onImage,
   onAddStock,
   onRemove,
@@ -1130,32 +1142,37 @@ function ProductStack({
   barcode: string;
   name: string;
   imageUrl: string | null;
+  imageManual: boolean;
   sku: string | null;
   lots: Lot[];
-  onRename: (name: string) => void;
+  onSaveDetails: (name: string, imageUrl: string | null) => void;
   onImage: (imageUrl: string | null) => void;
   onAddStock: () => void;
   onRemove: (lot: Lot) => void;
   onUpdateCost: (lotId: string, quantity: number, totalCostCents: number) => void;
   canRemove: (lotId: string) => boolean;
 }) {
+  const [editing, setEditing] = useState(false);
   const [draftName, setDraftName] = useState(name);
-  const [editingName, setEditingName] = useState(false);
+  const [draftImage, setDraftImage] = useState<string | null>(imageUrl);
   const [imageBroken, setImageBroken] = useState(false);
+  const [compressing, setCompressing] = useState(false);
+  const [editError, setEditError] = useState("");
   const ordered = newestFirst(lots);
   const bottom = bottomLot(lots, barcode);
   const onHand = unitsOnHand(lots);
 
   useEffect(() => {
     setDraftName(name);
-  }, [name]);
+    setDraftImage(imageUrl);
+  }, [name, imageUrl]);
 
   useEffect(() => {
     setImageBroken(false);
   }, [imageUrl, name]);
 
   useEffect(() => {
-    if (imageUrl || !name.trim()) return;
+    if (imageUrl || imageManual || !name.trim()) return;
     let cancelled = false;
     const controller = new AbortController();
     fetch(
@@ -1171,64 +1188,62 @@ function ProductStack({
       cancelled = true;
       controller.abort();
     };
-    // Re-run when name changes or image is cleared; onImage is stable.
+    // Auto-fill only when the product has no picture and the user has not set one.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [barcode, name, imageUrl]);
+  }, [barcode, name, imageUrl, imageManual]);
 
-  const commitName = () => {
+  const startEdit = () => {
+    setDraftName(name);
+    setDraftImage(imageUrl);
+    setEditError("");
+    setEditing(true);
+  };
+
+  const saveDetails = () => {
     const next = draftName.trim();
-    setEditingName(false);
-    if (!next || next === name) {
-      setDraftName(name);
+    if (!next) {
+      setEditError("Enter a product name.");
       return;
     }
-    onRename(next);
+    if (compressing) {
+      setEditError("Wait for the picture to finish.");
+      return;
+    }
+    onSaveDetails(next, draftImage);
+    setEditing(false);
   };
 
   return (
     <li className="flex h-full flex-col rounded-2xl border border-sky-100/90 bg-white p-4 shadow-sm shadow-sky-100/40">
       <div className="flex items-start gap-3">
         <div className="flex size-20 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-sky-50 ring-1 ring-sky-100">
-          {imageUrl && !imageBroken ? (
+          {(editing ? draftImage : imageUrl) && !imageBroken ? (
             // eslint-disable-next-line @next/next/no-img-element
             <img
-              src={imageUrl}
+              src={(editing ? draftImage : imageUrl) || ""}
               alt=""
               className="size-full object-contain"
               onError={() => setImageBroken(true)}
             />
           ) : (
-            <label className="flex size-full cursor-pointer items-center justify-center text-[10px] tracking-wide text-sky-700/40 uppercase">
-              Add pic
-              <input
-                type="file"
-                accept="image/*"
-                className="sr-only"
-                onChange={(event) => {
-                  const file = event.target.files?.[0];
-                  if (!file) return;
-                  void compressImageToJpegDataUrl(file)
-                    .then((url) => onImage(url))
-                    .catch(() => {});
-                }}
-              />
-            </label>
+            <span className="text-[10px] tracking-wide text-sky-700/40 uppercase">
+              No img
+            </span>
           )}
         </div>
         <div className="min-w-0 flex-1">
-          {editingName ? (
+          {editing ? (
             <GrowingTextarea
               value={draftName}
               ariaLabel={`Name for ${barcode}`}
               focus
               onChange={(event) => setDraftName(event.target.value)}
-              onBlur={commitName}
               className="w-full rounded-lg border border-zinc-300 bg-white px-2 py-1.5 text-base font-semibold leading-snug outline-none focus:border-sky-700 sm:text-lg"
             />
           ) : (
             <button
               type="button"
-              onClick={() => setEditingName(true)}
+              onClick={startEdit}
               className="w-full text-left text-base font-semibold leading-snug sm:text-lg"
             >
               {name}
@@ -1240,10 +1255,10 @@ function ProductStack({
           <div className="mt-1 flex flex-wrap gap-3">
             <button
               type="button"
-              onClick={() => setEditingName(true)}
+              onClick={startEdit}
               className="text-xs font-medium text-sky-800/70 underline"
             >
-              Edit name
+              Edit details
             </button>
             <button
               type="button"
@@ -1255,6 +1270,71 @@ function ProductStack({
           </div>
         </div>
       </div>
+      {editing && (
+        <div className="mt-3 rounded-xl bg-zinc-50 px-3 py-3">
+          <label className="block text-xs text-zinc-500">
+            Picture
+            <input
+              type="file"
+              accept="image/*"
+              className="mt-1 block w-full text-sm"
+              onChange={(event) => {
+                const file = event.target.files?.[0];
+                if (!file) return;
+                setCompressing(true);
+                setEditError("");
+                void compressImageToJpegDataUrl(file)
+                  .then((url) => {
+                    setDraftImage(url);
+                    setImageBroken(false);
+                  })
+                  .catch(() => setEditError("Couldn't read that picture."))
+                  .finally(() => setCompressing(false));
+              }}
+            />
+          </label>
+          {compressing && (
+            <p className="mt-2 text-xs text-zinc-500">Saving picture…</p>
+          )}
+          {draftImage && (
+            <button
+              type="button"
+              onClick={() => {
+                setDraftImage(null);
+                setImageBroken(false);
+              }}
+              className="mt-2 text-xs font-medium text-zinc-500 underline"
+            >
+              Remove picture
+            </button>
+          )}
+          {editError && (
+            <p className="mt-2 text-xs text-red-600">{editError}</p>
+          )}
+          <div className="mt-3 flex gap-2">
+            <button
+              type="button"
+              disabled={compressing}
+              onClick={saveDetails}
+              className="rounded-lg bg-zinc-900 px-3 py-1.5 text-sm text-white disabled:bg-zinc-300"
+            >
+              Save
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setEditing(false);
+                setDraftName(name);
+                setDraftImage(imageUrl);
+                setEditError("");
+              }}
+              className="rounded-lg px-3 py-1.5 text-sm text-zinc-500"
+            >
+              Cancel
+            </button>
+          </div>
+        </div>
+      )}
       <p
         className={`mt-3 text-sm font-medium ${
           onHand < 0 ? "text-red-700" : "text-sky-950/80"
