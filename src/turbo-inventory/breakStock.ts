@@ -309,7 +309,46 @@ export function applyRoundPacks(
     if (!barcode || seen.has(barcode)) continue;
     seen.add(barcode);
     const newQty = Math.max(0, Math.floor(Number(pull.qty) || 0));
-    const already = appliedQty(previousApplied, previousSkus, barcode, name);
+    const recorded = appliedQty(previousApplied, previousSkus, barcode, name);
+    const salesAlready = matchingBreakSales(
+      next.sales,
+      input.roundId,
+      barcode,
+    ).length;
+    // Sales are the source of truth: leftover sales from earlier saves must
+    // restore even when inventoryApplied already matches the streamer qty.
+    const already = salesAlready;
+    // #region agent log
+    fetch("http://127.0.0.1:7272/ingest/fa613cc3-6161-43d2-aa4a-8a2dbaf5b5b1", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-Debug-Session-Id": "568b64",
+      },
+      body: JSON.stringify({
+        sessionId: "568b64",
+        runId: "post-fix",
+        hypothesisId: "A,B,C",
+        location: "breakStock.ts:applyRoundPacks",
+        message: "delta consume inputs",
+        data: {
+          roundId: input.roundId,
+          barcode,
+          name,
+          newQty,
+          recorded,
+          salesAlready,
+          already,
+          delta: newQty - already,
+          previousApplied,
+          salesForRound: next.sales.filter(
+            (sale) => sale.kind === "break" && sale.roundId === input.roundId,
+          ).length,
+        },
+        timestamp: Date.now(),
+      }),
+    }).catch(() => {});
+    // #endregion
     const ctx = {
       streamId: input.streamId,
       streamName: input.streamName,
@@ -339,6 +378,36 @@ export function applyRoundPacks(
       fifoCostCents: fifoCostForLine(next, input.roundId, barcode),
       mapped: true,
     };
+    // #region agent log
+    fetch("http://127.0.0.1:7272/ingest/fa613cc3-6161-43d2-aa4a-8a2dbaf5b5b1", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-Debug-Session-Id": "568b64",
+      },
+      body: JSON.stringify({
+        sessionId: "568b64",
+        runId: "post-fix",
+        hypothesisId: "B,C",
+        location: "breakStock.ts:applyRoundPacks:after",
+        message: "fifo cost after delta",
+        data: {
+          roundId: input.roundId,
+          barcode,
+          newQty,
+          fifoCostCents: lineCosts[barcode].fifoCostCents,
+          matchingSales: matchingBreakSales(next.sales, input.roundId, barcode).map(
+            (sale) => ({
+              barcode: sale.barcode,
+              unitCostCents: sale.unitCostCents,
+              presetName: sale.presetName ?? null,
+            }),
+          ),
+        },
+        timestamp: Date.now(),
+      }),
+    }).catch(() => {});
+    // #endregion
   }
 
   // Products removed from the break: restore whatever was already consumed.
@@ -347,7 +416,10 @@ export function applyRoundPacks(
     const barcode = (previousSkus[key] || key).trim();
     if (!barcode || seen.has(barcode) || restoredBarcodes.has(barcode)) continue;
     restoredBarcodes.add(barcode);
-    const qty = Math.max(0, Math.floor(Number(applied) || 0));
+    const qty = Math.max(
+      Math.max(0, Math.floor(Number(applied) || 0)),
+      matchingBreakSales(next.sales, input.roundId, barcode).length,
+    );
     if (qty > 0) {
       const restored = restoreBreakUnits(
         next,

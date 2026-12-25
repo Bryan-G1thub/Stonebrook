@@ -122,6 +122,44 @@ export default function StreamBoard({ streamId }: { streamId: string }) {
   const activeRound =
     boardRounds.find((round) => round.id === viewRoundId) || lastRound;
 
+  useEffect(() => {
+    if (!stream || !activeRound) return;
+    const rawRound = stream.rounds.find((round) => round.id === activeRound.id);
+    // #region agent log
+    fetch("http://127.0.0.1:7272/ingest/fa613cc3-6161-43d2-aa4a-8a2dbaf5b5b1", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-Debug-Session-Id": "568b64",
+      },
+      body: JSON.stringify({
+        sessionId: "568b64",
+        hypothesisId: "A,C,E",
+        location: "StreamBoard.tsx:activeRound",
+        message: "dash round costs vs inventoryApplied",
+        data: {
+          streamId: stream.id,
+          roundId: activeRound.id,
+          breakNumber: activeRound.breakNumber ?? null,
+          inventoryApplied: rawRound?.inventoryApplied ?? null,
+          inventorySkus: rawRound?.inventorySkus ?? null,
+          costs: (activeRound.costs || [])
+            .filter((line) => line.preset)
+            .map((line) => ({
+              name: line.name,
+              qty: line.qty ?? 0,
+              amount: line.amount,
+              fifo: !!line.fifo,
+              fifoCostCents: line.fifoCostCents ?? null,
+              barcode: line.barcode ?? null,
+            })),
+        },
+        timestamp: Date.now(),
+      }),
+    }).catch(() => {});
+    // #endregion
+  }, [stream, activeRound]);
+
   const roundsById = useMemo(() => {
     const map = new Map<
       string,

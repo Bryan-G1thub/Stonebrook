@@ -42,6 +42,35 @@ export async function runTikTokPoll() {
     const since = Math.floor(stream.start / 1000) - 60;
     const list = await fetchOrdersSince(refreshed.tokens, since);
     const { orders, rounds, changed } = ingestOrders(stream, list);
+    // #region agent log
+    fetch("http://127.0.0.1:7272/ingest/fa613cc3-6161-43d2-aa4a-8a2dbaf5b5b1", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-Debug-Session-Id": "568b64",
+      },
+      body: JSON.stringify({
+        sessionId: "568b64",
+        hypothesisId: "D",
+        location: "poll.ts:runTikTokPoll",
+        message: "poll write rounds applied snapshot",
+        data: {
+          changed,
+          rounds: rounds
+            .filter((round) => round.breakNumber === 314 || round.inventoryApplied)
+            .map((round) => ({
+              id: round.id,
+              breakNumber: round.breakNumber ?? null,
+              inventoryApplied: round.inventoryApplied ?? null,
+              qty: (round.costs || [])
+                .filter((line) => line.preset)
+                .map((line) => ({ name: line.name, qty: line.qty ?? 0, amount: line.amount })),
+            })),
+        },
+        timestamp: Date.now(),
+      }),
+    }).catch(() => {});
+    // #endregion
     if (changed) await saveStreamOrders(stream, orders, rounds);
 
     const msg = `ok · ${Object.keys(orders).length} orders`;

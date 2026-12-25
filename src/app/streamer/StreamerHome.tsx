@@ -99,6 +99,23 @@ export default function StreamerHome() {
     }
     setSavingId(roundId);
     setError(null);
+    // #region agent log
+    fetch("http://127.0.0.1:7272/ingest/fa613cc3-6161-43d2-aa4a-8a2dbaf5b5b1", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-Debug-Session-Id": "568b64",
+      },
+      body: JSON.stringify({
+        sessionId: "568b64",
+        hypothesisId: "D",
+        location: "StreamerHome.tsx:savePacks",
+        message: "streamer save packs payload",
+        data: { roundId, packs, savingId },
+        timestamp: Date.now(),
+      }),
+    }).catch(() => {});
+    // #endregion
     try {
       const res = await fetch("/api/streamer/cost", {
         method: "POST",

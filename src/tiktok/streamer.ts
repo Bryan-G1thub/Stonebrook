@@ -115,6 +115,37 @@ export async function setLiveBreakPacks(
     const packSkus = normalizePackSkus(metaSnap.data()?.packSkus);
     const round = live.rounds.find((entry) => entry.id === roundId);
     if (!round) throw new Error("Break not found");
+    // #region agent log
+    fetch("http://127.0.0.1:7272/ingest/fa613cc3-6161-43d2-aa4a-8a2dbaf5b5b1", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-Debug-Session-Id": "568b64",
+      },
+      body: JSON.stringify({
+        sessionId: "568b64",
+        hypothesisId: "A,E",
+        location: "streamer.ts:setLiveBreakPacks",
+        message: "save read round applied state",
+        data: {
+          roundId,
+          breakNumber: round.breakNumber ?? null,
+          inventoryApplied: round.inventoryApplied ?? null,
+          inventorySkus: round.inventorySkus ?? null,
+          packs,
+          costQty: (round.costs || [])
+            .filter((line) => line.preset)
+            .map((line) => ({
+              name: line.name,
+              qty: line.qty ?? 0,
+              barcode: line.barcode ?? null,
+              amount: line.amount,
+            })),
+        },
+        timestamp: Date.now(),
+      }),
+    }).catch(() => {});
+    // #endregion
 
     const stamped = stampLegacyBarcodes(
       ensurePresetCostLines(round.costs),
