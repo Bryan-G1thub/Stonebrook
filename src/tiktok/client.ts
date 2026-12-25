@@ -1,6 +1,6 @@
 import { createHmac } from "crypto";
 import { breakLabel, parseBreakNumber } from "@/dash/breakNumber";
-import { isGiveawayTitle } from "@/dash/orderKind";
+import { isGiveawayTitle, isOtherOrder } from "@/dash/orderKind";
 import type { BreakStream, Round, StreamOrder } from "@/dash/streamTypes";
 import { copyCostLines, newId } from "@/dash/streamParse";
 import { tiktokConfig } from "./config";
@@ -332,7 +332,12 @@ function applyDuplicateFlags(
   });
 
   const chronological = Object.values(clearedOrders)
-    .filter((order) => !order.giveaway && order.breakNumber != null)
+    .filter(
+      (order) =>
+        !order.giveaway &&
+        !isOtherOrder(order) &&
+        order.breakNumber != null,
+    )
     .sort((a, b) => a.created - b.created);
 
   const canonical = new Map<number, string>();
@@ -425,10 +430,14 @@ export function ingestOrders(
     const productName = lineItemText(raw.line_items) || null;
     const productId = line?.product_id != null ? String(line.product_id) : null;
     const giveaway = isGiveawayTitle(productName || "");
-    // Giveaways shouldn't create break rounds from random #s in promo titles.
-    const breakNumber = giveaway
-      ? null
-      : parseBreakNumber(productName || "");
+    const otherOrder = isOtherOrder({
+      giveaway,
+      productName,
+      breakNumber: parseBreakNumber(productName || ""),
+    });
+    // Giveaways and shop orders shouldn't create break rounds from titles.
+    const breakNumber =
+      giveaway || otherOrder ? null : parseBreakNumber(productName || "");
     const existing = orders[raw.id];
     const partsJson = JSON.stringify(parts);
 
@@ -470,7 +479,10 @@ export function ingestOrders(
         raw_status: raw.status,
         amount,
         parts,
-        breakNumber: breakNumber ?? existing.breakNumber,
+        breakNumber:
+          giveaway || otherOrder
+            ? null
+            : (breakNumber ?? existing.breakNumber),
         productName: productName ?? existing.productName,
         productId: productId ?? existing.productId,
         roundId: breakNumber != null ? roundId : existing.roundId,

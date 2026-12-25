@@ -765,32 +765,67 @@ export default function StreamBoard({ streamId }: { streamId: string }) {
               const giveaways = summary.rounds.flatMap(
                 (round) => round.giveaways,
               );
-              if (giveaways.length === 0) return null;
+              const otherOrders = summary.rounds.flatMap(
+                (round) => round.otherOrders,
+              );
+              if (giveaways.length === 0 && otherOrders.length === 0) {
+                return null;
+              }
               return (
-                <div className="mt-5 border-t border-zinc-100 pt-3">
-                  <p className="text-xs font-medium tracking-wide text-violet-500/80 uppercase">
-                    Giveaways · {giveaways.length}
-                  </p>
-                  <p className="mt-1 text-xs text-zinc-400">
-                    Logged here only — not spins, not revenue.
-                  </p>
-                  <ul className="mt-2 max-h-40 space-y-1.5 overflow-auto">
-                    {[...giveaways].reverse().map((order) => (
-                      <li
-                        key={order.id}
-                        className="rounded-lg bg-violet-50 px-3 py-2 text-xs text-violet-950"
-                      >
-                        <span className="font-medium">
-                          {order.productName || order.buyer}
-                        </span>
-                        <span className="mt-0.5 block text-violet-700/70">
-                          {money(order.amount)} ·{" "}
-                          {new Date(order.created).toLocaleTimeString()}
-                        </span>
-                      </li>
-                    ))}
-                  </ul>
-                </div>
+                <>
+                  {giveaways.length > 0 ? (
+                    <div className="mt-5 border-t border-zinc-100 pt-3">
+                      <p className="text-xs font-medium tracking-wide text-violet-500/80 uppercase">
+                        Giveaways · {giveaways.length}
+                      </p>
+                      <p className="mt-1 text-xs text-zinc-400">
+                        Logged here only — not spins, not revenue.
+                      </p>
+                      <ul className="mt-2 max-h-40 space-y-1.5 overflow-auto">
+                        {[...giveaways].reverse().map((order) => (
+                          <li
+                            key={order.id}
+                            className="rounded-lg bg-violet-50 px-3 py-2 text-xs text-violet-950"
+                          >
+                            <span className="font-medium">
+                              {order.productName || order.buyer}
+                            </span>
+                            <span className="mt-0.5 block text-violet-700/70">
+                              {money(order.amount)} ·{" "}
+                              {new Date(order.created).toLocaleTimeString()}
+                            </span>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  ) : null}
+                  {otherOrders.length > 0 ? (
+                    <div className="mt-5 border-t border-zinc-100 pt-3">
+                      <p className="text-xs font-medium tracking-wide text-sky-600/80 uppercase">
+                        Other orders · {otherOrders.length}
+                      </p>
+                      <p className="mt-1 text-xs text-zinc-400">
+                        Shop listings with no break # — not spins, not revenue.
+                      </p>
+                      <ul className="mt-2 max-h-40 space-y-1.5 overflow-auto">
+                        {[...otherOrders].reverse().map((order) => (
+                          <li
+                            key={order.id}
+                            className="rounded-lg bg-sky-50 px-3 py-2 text-xs text-sky-950"
+                          >
+                            <span className="font-medium">
+                              {order.productName || order.buyer}
+                            </span>
+                            <span className="mt-0.5 block text-sky-700/70">
+                              {money(order.amount)} ·{" "}
+                              {new Date(order.created).toLocaleTimeString()}
+                            </span>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  ) : null}
+                </>
               );
             })()}
           </section>
@@ -861,6 +896,9 @@ export default function StreamBoard({ streamId }: { streamId: string }) {
                         {round.n}/{SPINS_PER_BREAK} spins
                         {round.giveaways.length
                           ? ` · ${round.giveaways.length} giveaway`
+                          : ""}
+                        {round.otherOrders.length
+                          ? ` · ${round.otherOrders.length} other`
                           : ""}
                         {" · "}
                         net {money(round.net)}

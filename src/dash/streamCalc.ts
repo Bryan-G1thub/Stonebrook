@@ -1,4 +1,4 @@
-import { countsAsSpin } from "./orderKind";
+import { countsAsSpin, isGiveawayOrder, isOtherOrder } from "./orderKind";
 import { costLineTotal } from "./streamParse";
 import type {
   BreakStream,
@@ -48,6 +48,7 @@ export function summarizeStream(stream: BreakStream): StreamSummary {
     zeroN: 0,
     orders: [],
     giveaways: [],
+    otherOrders: [],
   }));
   const byId = Object.fromEntries(rounds.map((round) => [round.id, round]));
   const all: StreamOrder[] = [
@@ -59,8 +60,13 @@ export function summarizeStream(stream: BreakStream): StreamSummary {
     const round = byId[order.roundId] || rounds[rounds.length - 1];
     if (!round) continue;
 
-    if (order.giveaway) {
+    if (isGiveawayOrder(order)) {
       round.giveaways.push(order);
+      continue;
+    }
+
+    if (isOtherOrder(order)) {
+      round.otherOrders.push(order);
       continue;
     }
 

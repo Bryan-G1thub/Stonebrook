@@ -88,12 +88,14 @@ export type RoundSummary = Round & {
   fail: number;
   fee: number;
   net: number;
-  /** Paid spins with amount &gt; 0 (not giveaways, not $0). */
+  /** Paid spins with amount &gt; 0 (not giveaways, not other orders, not $0). */
   n: number;
   /** $0 paid lines shown as failed/zero, not counted in n. */
   zeroN: number;
   orders: StreamOrder[];
   giveaways: StreamOrder[];
+  /** Shop / non-break listings parked on this break by time. */
+  otherOrders: StreamOrder[];
 };
 
 export type StreamTotals = {
