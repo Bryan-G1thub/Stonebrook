@@ -21,15 +21,45 @@ type StreamView = {
   streamId: string;
   name: string;
   status: string;
+  start: number;
+  end: number | null;
   salesTotal: number;
+  spinsTotal: number;
+  breakCount: number;
   spinsPerBreak: number;
   breaks: BreakRow[];
 };
+
+type WeekStats = {
+  start: number;
+  sales: number;
+  streams: number;
+  breaks: number;
+  spins: number;
+};
+
+function formatWhen(start: number, end: number | null) {
+  const startLabel = new Date(start).toLocaleString(undefined, {
+    weekday: "short",
+    month: "short",
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+  });
+  if (!end) return startLabel;
+  return `${startLabel} → ${new Date(end).toLocaleString(undefined, {
+    hour: "numeric",
+    minute: "2-digit",
+  })}`;
+}
 
 export default function StreamerHome() {
   const search = useSearchParams();
   const key = search.get("key") || "";
   const [stream, setStream] = useState<StreamView | null>(null);
+  const [week, setWeek] = useState<WeekStats | null>(null);
+  const [past, setPast] = useState<StreamView[]>([]);
+  const [openPastId, setOpenPastId] = useState<string | null>(null);
   const [live, setLive] = useState<boolean | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [drafts, setDrafts] = useState<Record<string, Record<string, string>>>(
@@ -50,6 +80,8 @@ export default function StreamerHome() {
       const data = (await res.json()) as {
         live?: boolean;
         stream?: StreamView | null;
+        week?: WeekStats;
+        past?: StreamView[];
         error?: string;
       };
       if (!res.ok) {
@@ -60,6 +92,8 @@ export default function StreamerHome() {
       setError(null);
       setLive(Boolean(data.live));
       setStream(data.stream || null);
+      setWeek(data.week || null);
+      setPast(data.past || []);
       if (data.stream) {
         setDrafts((prev) => {
           const next = { ...prev };
@@ -165,9 +199,28 @@ export default function StreamerHome() {
           </p>
         )}
 
+        {week && (
+          <section className="mt-6 rounded-2xl border border-zinc-800 bg-zinc-900/80 p-4">
+            <p className="text-xs tracking-wide text-zinc-500 uppercase">
+              This week
+            </p>
+            <p className="mt-1 text-3xl font-semibold tabular-nums tracking-tight">
+              {money(week.sales)}
+            </p>
+            <p className="mt-2 text-sm text-zinc-400">
+              {week.streams} stream{week.streams === 1 ? "" : "s"}
+              {" · "}
+              {week.breaks} break{week.breaks === 1 ? "" : "s"}
+              {" · "}
+              {week.spins} spin{week.spins === 1 ? "" : "s"}
+            </p>
+          </section>
+        )}
+
         {live === false && !error && (
-          <p className="mt-8 text-center text-sm text-zinc-500">
-            No live stream yet. Wait for the team to start one.
+          <p className="mt-5 text-sm text-zinc-500">
+            Nothing live right now. Past streams and this week’s sales stay
+            here.
           </p>
         )}
 
@@ -237,10 +290,10 @@ export default function StreamerHome() {
                         </p>
                       ) : (
                         row.packs.map((pack) => {
-                          const key = pack.key || pack.name;
+                          const packKey = pack.key || pack.name;
                           return (
                             <label
-                              key={key}
+                              key={packKey}
                               className="flex items-center gap-3 text-sm text-zinc-300"
                             >
                               <span className="min-w-0 flex-1 leading-snug">
@@ -248,13 +301,13 @@ export default function StreamerHome() {
                               </span>
                               <input
                                 inputMode="numeric"
-                                value={drafts[row.id]?.[key] ?? ""}
+                                value={drafts[row.id]?.[packKey] ?? ""}
                                 onChange={(event) =>
                                   setDrafts((prev) => ({
                                     ...prev,
                                     [row.id]: {
                                       ...(prev[row.id] || {}),
-                                      [key]: event.target.value,
+                                      [packKey]: event.target.value,
                                     },
                                   }))
                                 }
@@ -281,6 +334,74 @@ export default function StreamerHome() {
               )}
             </ul>
           </>
+        )}
+
+        {!error && (live !== null || past.length > 0) && (
+          <section className="mt-8">
+            <h2 className="text-sm font-medium text-zinc-400">Past streams</h2>
+            {past.length === 0 ? (
+              <p className="mt-3 text-sm text-zinc-500">No past streams yet.</p>
+            ) : (
+              <ul className="mt-3 space-y-3">
+                {past.map((row) => {
+                  const open = openPastId === row.streamId;
+                  return (
+                    <li
+                      key={row.streamId}
+                      className="rounded-2xl border border-zinc-800 bg-zinc-900/80"
+                    >
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setOpenPastId(open ? null : row.streamId)
+                        }
+                        className="flex w-full items-start justify-between gap-3 p-4 text-left"
+                      >
+                        <div className="min-w-0">
+                          <p className="truncate text-lg font-semibold">
+                            {row.name}
+                          </p>
+                          <p className="mt-1 text-xs text-zinc-500">
+                            {formatWhen(row.start, row.end)}
+                            {" · "}
+                            {row.breakCount || row.breaks.length} break
+                            {(row.breakCount || row.breaks.length) === 1
+                              ? ""
+                              : "s"}
+                            {" · "}
+                            {row.spinsTotal} spins
+                          </p>
+                        </div>
+                        <p className="shrink-0 text-lg font-semibold tabular-nums">
+                          {money(row.salesTotal)}
+                        </p>
+                      </button>
+                      {open ? (
+                        <ul className="space-y-2 border-t border-zinc-800 px-4 py-3">
+                          {row.breaks.map((breakRow) => (
+                            <li
+                              key={breakRow.id}
+                              className="flex items-center justify-between gap-3 text-sm"
+                            >
+                              <span className="text-zinc-300">
+                                {breakRow.label}
+                                <span className="ml-2 text-zinc-500">
+                                  {breakRow.spins}/{row.spinsPerBreak}
+                                </span>
+                              </span>
+                              <span className="tabular-nums text-zinc-100">
+                                {money(breakRow.sales)}
+                              </span>
+                            </li>
+                          ))}
+                        </ul>
+                      ) : null}
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </section>
         )}
       </div>
     </main>

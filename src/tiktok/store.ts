@@ -111,6 +111,15 @@ export async function findLiveStream(): Promise<BreakStream | null> {
   return streams[0] || null;
 }
 
+export async function listRecentStreams(limit = 40): Promise<BreakStream[]> {
+  const snap = await streamsCol().orderBy("start", "desc").limit(limit).get();
+  return snap.docs
+    .map((docSnap: QueryDocumentSnapshot) =>
+      parseStream(docSnap.id, docSnap.data() as Record<string, unknown>),
+    )
+    .filter((stream: BreakStream) => !stream.deletedAt);
+}
+
 export async function saveStreamOrders(
   stream: BreakStream,
   orders: BreakStream["orders"],

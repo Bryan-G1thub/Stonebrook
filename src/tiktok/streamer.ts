@@ -14,7 +14,7 @@ import { turboWorkspaceId } from "@/dash/workspace";
 import { applyRoundPacks, type BreakPull } from "@/turbo-inventory/breakStock";
 import { inventoryPayload, parseDatabase } from "@/turbo-inventory/parse";
 import { adminConfigured, adminDb } from "./admin";
-import { findLiveStream } from "./store";
+import { findLiveStream, listRecentStreams } from "./store";
 
 export function streamerKeyOk(key: string | null | undefined) {
   const expected = process.env.STREAMER_KEY?.trim();
@@ -38,39 +38,90 @@ function stampLegacyBarcodes(costs: CostLine[], packSkus: Record<string, string>
   });
 }
 
+const STREAMER_TZ = "America/New_York";
+const PAST_STREAM_LIMIT = 12;
+
+function nyParts(ms: number) {
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone: STREAMER_TZ,
+    weekday: "short",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(new Date(ms));
+  const read = (type: string) =>
+    parts.find((part) => part.type === type)?.value || "";
+  return {
+    weekday: read("weekday"),
+    year: Number(read("year")),
+    month: Number(read("month")),
+    day: Number(read("day")),
+  };
+}
+
+function nyMidnightUtc(year: number, month: number, day: number) {
+  const utcGuess = Date.UTC(year, month - 1, day, 5, 0, 0);
+  const shown = nyParts(utcGuess);
+  const shownAsUtc = Date.UTC(shown.year, shown.month - 1, shown.day, 5, 0, 0);
+  return utcGuess - (shownAsUtc - utcGuess);
+}
+
+function startOfNyWeek(now = Date.now()) {
+  const today = nyParts(now);
+  const weekdayIndex = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].indexOf(
+    today.weekday,
+  );
+  const daysFromMonday = weekdayIndex === 0 ? 6 : Math.max(0, weekdayIndex - 1);
+  const monday = new Date(Date.UTC(today.year, today.month - 1, today.day));
+  monday.setUTCDate(monday.getUTCDate() - daysFromMonday);
+  return nyMidnightUtc(
+    monday.getUTCFullYear(),
+    monday.getUTCMonth() + 1,
+    monday.getUTCDate(),
+  );
+}
+
+function streamStartsInWeek(stream: BreakStream, weekStart: number, now: number) {
+  return stream.start >= weekStart && stream.start <= now;
+}
+
 /** Public streamer hub payload — sales + pack counts only. */
 export function toStreamerView(stream: BreakStream) {
   const summary = summarizeStream(stream);
+  const breaks = summary.rounds
+    .slice()
+    .sort((a, b) => (a.breakNumber || 0) - (b.breakNumber || 0))
+    .map((round) => {
+      const packs = streamerCountLines(round.costs).map((line) => ({
+        key: packKey(line),
+        name: line.name,
+        qty: Math.max(0, Number(line.qty) || 0),
+      }));
+      return {
+        id: round.id,
+        label:
+          round.breakNumber != null
+            ? breakLabel(round.breakNumber)
+            : round.name,
+        breakNumber: round.breakNumber ?? null,
+        sales: round.rev,
+        spins: round.n,
+        packs,
+        duplicate: !!round.duplicate,
+        duplicateNote: round.duplicateNote || null,
+      };
+    });
   return {
     streamId: stream.id,
     name: stream.name,
     status: stream.status,
     start: stream.start,
+    end: stream.end,
     salesTotal: summary.totals.rev,
+    spinsTotal: breaks.reduce((sum, round) => sum + round.spins, 0),
+    breakCount: breaks.filter((round) => round.breakNumber != null).length,
     spinsPerBreak: SPINS_PER_BREAK,
-    breaks: summary.rounds
-      .slice()
-      .sort((a, b) => (a.breakNumber || 0) - (b.breakNumber || 0))
-      .map((round) => {
-        const packs = streamerCountLines(round.costs).map((line) => ({
-          key: packKey(line),
-          name: line.name,
-          qty: Math.max(0, Number(line.qty) || 0),
-        }));
-        return {
-          id: round.id,
-          label:
-            round.breakNumber != null
-              ? breakLabel(round.breakNumber)
-              : round.name,
-          breakNumber: round.breakNumber ?? null,
-          sales: round.rev,
-          spins: round.n,
-          packs,
-          duplicate: !!round.duplicate,
-          duplicateNote: round.duplicateNote || null,
-        };
-      }),
+    breaks,
   };
 }
 
@@ -79,6 +130,50 @@ export async function getLiveStreamerView() {
   const stream = await findLiveStream();
   if (!stream) return null;
   return toStreamerView(stream);
+}
+
+export async function getStreamerHub() {
+  if (!adminConfigured()) throw new Error("Firebase Admin not configured");
+  const now = Date.now();
+  const weekStart = startOfNyWeek(now);
+  const [live, recent] = await Promise.all([
+    findLiveStream(),
+    listRecentStreams(40),
+  ]);
+  const weekStreams = recent.filter((stream) =>
+    streamStartsInWeek(stream, weekStart, now),
+  );
+  if (live && !weekStreams.some((stream) => stream.id === live.id)) {
+    weekStreams.push(live);
+  }
+
+  let sales = 0;
+  let breaks = 0;
+  let spins = 0;
+  for (const stream of weekStreams) {
+    const view = toStreamerView(stream);
+    sales += view.salesTotal;
+    breaks += view.breakCount;
+    spins += view.spinsTotal;
+  }
+
+  const past = recent
+    .filter((stream) => stream.status !== "live")
+    .slice(0, PAST_STREAM_LIMIT)
+    .map((stream) => toStreamerView(stream));
+
+  return {
+    live: Boolean(live),
+    stream: live ? toStreamerView(live) : null,
+    week: {
+      start: weekStart,
+      sales: Math.round(sales * 100) / 100,
+      streams: weekStreams.length,
+      breaks,
+      spins,
+    },
+    past,
+  };
 }
 
 export async function setLiveBreakPacks(

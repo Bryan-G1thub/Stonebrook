@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import {
-  getLiveStreamerView,
+  getStreamerHub,
   streamerKeyConfigured,
   streamerKeyOk,
 } from "@/tiktok/streamer";
@@ -22,11 +22,8 @@ export async function GET(req: NextRequest) {
       return NextResponse.json({ error: "unauthorized" }, { status: 401 });
     }
 
-    const view = await getLiveStreamerView();
-    if (!view) {
-      return NextResponse.json({ live: false, stream: null });
-    }
-    return NextResponse.json({ live: true, stream: view });
+    const hub = await getStreamerHub();
+    return NextResponse.json(hub);
   } catch (error) {
     const message = error instanceof Error ? error.message : "failed";
     console.error("[streamer/live]", message);
