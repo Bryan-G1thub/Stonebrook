@@ -161,10 +161,18 @@ function parseOrder(raw: Record<string, unknown>): StreamOrder | null {
         : [],
     };
   }
+  const storedAmount =
+    typeof raw.amount === "number" ? raw.amount : Number(raw.amount) || 0;
+  const originalItem = parts?.lines.find(
+    (line) => line.label === "Original item price",
+  )?.amount;
+  // Heal spins stored from discounted sub_total so they match TikTok Sale price.
+  const amount =
+    originalItem && originalItem > storedAmount ? originalItem : storedAmount;
   return {
     id: raw.id,
     buyer: typeof raw.buyer === "string" ? raw.buyer : "buyer",
-    amount: typeof raw.amount === "number" ? raw.amount : Number(raw.amount) || 0,
+    amount,
     status,
     created: asMillis(raw.created),
     roundId: typeof raw.roundId === "string" ? raw.roundId : "",

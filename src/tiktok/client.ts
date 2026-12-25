@@ -164,11 +164,12 @@ function payNum(pay: Record<string, unknown>, key: string) {
  * Never total_amount, shipping, tax, or buyer-paid total.
  */
 export function auctionSaleAmount(pay: Record<string, unknown>) {
-  // Prefer sub_total (winning bid / item). original_* is fallback only.
-  const sale = payNum(pay, "sub_total");
-  if (sale > 0) return sale;
+  // Live-dashboard Sale price is the hammer / original item price.
+  // sub_total can be lower after a platform discount; shipping/tax stay out.
   const original = payNum(pay, "original_total_product_price");
   if (original > 0) return original;
+  const sale = payNum(pay, "sub_total");
+  if (sale > 0) return sale;
   return 0;
 }
 
