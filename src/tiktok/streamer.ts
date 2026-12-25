@@ -85,6 +85,29 @@ function streamStartsInWeek(stream: BreakStream, weekStart: number, now: number)
   return stream.start >= weekStart && stream.start <= now;
 }
 
+function rippedFromBreaks(
+  breaks: { packs: { name: string; qty: number }[] }[],
+) {
+  const totals = new Map<string, number>();
+  for (const round of breaks) {
+    for (const pack of round.packs) {
+      if (pack.qty <= 0) continue;
+      totals.set(pack.name, (totals.get(pack.name) || 0) + pack.qty);
+    }
+  }
+  return [...totals.entries()]
+    .map(([name, qty]) => ({ name, qty }))
+    .sort((a, b) => b.qty - a.qty || a.name.localeCompare(b.name));
+}
+
+function mergeRipped(
+  rows: { name: string; qty: number }[][],
+) {
+  return rippedFromBreaks(
+    rows.map((packs) => ({ packs })),
+  );
+}
+
 /** Public streamer hub payload — sales + pack counts only. */
 export function toStreamerView(stream: BreakStream) {
   const summary = summarizeStream(stream);
@@ -111,6 +134,7 @@ export function toStreamerView(stream: BreakStream) {
         duplicateNote: round.duplicateNote || null,
       };
     });
+  const ripped = rippedFromBreaks(breaks);
   return {
     streamId: stream.id,
     name: stream.name,
@@ -120,6 +144,8 @@ export function toStreamerView(stream: BreakStream) {
     salesTotal: summary.totals.rev,
     spinsTotal: breaks.reduce((sum, round) => sum + round.spins, 0),
     breakCount: breaks.filter((round) => round.breakNumber != null).length,
+    packsRipped: ripped.reduce((sum, pack) => sum + pack.qty, 0),
+    ripped,
     spinsPerBreak: SPINS_PER_BREAK,
     breaks,
   };
@@ -150,12 +176,13 @@ export async function getStreamerHub() {
   let sales = 0;
   let breaks = 0;
   let spins = 0;
-  for (const stream of weekStreams) {
-    const view = toStreamerView(stream);
+  const weekViews = weekStreams.map((stream) => toStreamerView(stream));
+  for (const view of weekViews) {
     sales += view.salesTotal;
     breaks += view.breakCount;
     spins += view.spinsTotal;
   }
+  const ripped = mergeRipped(weekViews.map((view) => view.ripped));
 
   const past = recent
     .filter((stream) => stream.status !== "live")
@@ -171,6 +198,8 @@ export async function getStreamerHub() {
       streams: weekStreams.length,
       breaks,
       spins,
+      packsRipped: ripped.reduce((sum, pack) => sum + pack.qty, 0),
+      ripped,
     },
     past,
   };

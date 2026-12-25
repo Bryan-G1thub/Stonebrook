@@ -17,6 +17,8 @@ type BreakRow = {
   duplicateNote: string | null;
 };
 
+type RippedRow = { name: string; qty: number };
+
 type StreamView = {
   streamId: string;
   name: string;
@@ -26,6 +28,8 @@ type StreamView = {
   salesTotal: number;
   spinsTotal: number;
   breakCount: number;
+  packsRipped: number;
+  ripped: RippedRow[];
   spinsPerBreak: number;
   breaks: BreakRow[];
 };
@@ -36,7 +40,38 @@ type WeekStats = {
   streams: number;
   breaks: number;
   spins: number;
+  packsRipped: number;
+  ripped: RippedRow[];
 };
+
+function rippedPacks(packs: PackRow[]) {
+  return packs.filter((pack) => pack.qty > 0);
+}
+
+function RippedList({
+  rows,
+  empty,
+}: {
+  rows: RippedRow[];
+  empty: string;
+}) {
+  if (rows.length === 0) {
+    return <p className="mt-2 text-sm text-zinc-500">{empty}</p>;
+  }
+  return (
+    <ul className="mt-2 space-y-1.5">
+      {rows.map((pack) => (
+        <li
+          key={pack.name}
+          className="flex items-center justify-between gap-3 text-sm"
+        >
+          <span className="min-w-0 truncate text-zinc-300">{pack.name}</span>
+          <span className="tabular-nums text-zinc-100">{pack.qty}</span>
+        </li>
+      ))}
+    </ul>
+  );
+}
 
 function formatWhen(start: number, end: number | null) {
   const startLabel = new Date(start).toLocaleString(undefined, {
@@ -213,7 +248,16 @@ export default function StreamerHome() {
               {week.breaks} break{week.breaks === 1 ? "" : "s"}
               {" · "}
               {week.spins} spin{week.spins === 1 ? "" : "s"}
+              {" · "}
+              {week.packsRipped || 0} ripped
             </p>
+            <p className="mt-4 text-xs tracking-wide text-zinc-500 uppercase">
+              Ripped this week
+            </p>
+            <RippedList
+              rows={week.ripped || []}
+              empty="No pack counts saved this week."
+            />
           </section>
         )}
 
@@ -237,6 +281,13 @@ export default function StreamerHome() {
               <p className="mt-1 text-3xl font-semibold tabular-nums tracking-tight">
                 {money(stream.salesTotal)}
               </p>
+              <p className="mt-4 text-xs tracking-wide text-zinc-500 uppercase">
+                Ripped
+              </p>
+              <RippedList
+                rows={stream.ripped || []}
+                empty="No packs counted yet."
+              />
             </section>
 
             <ul className="mt-5 space-y-3">
@@ -370,6 +421,8 @@ export default function StreamerHome() {
                               : "s"}
                             {" · "}
                             {row.spinsTotal} spins
+                            {" · "}
+                            {row.packsRipped || 0} ripped
                           </p>
                         </div>
                         <p className="shrink-0 text-lg font-semibold tabular-nums">
@@ -377,24 +430,61 @@ export default function StreamerHome() {
                         </p>
                       </button>
                       {open ? (
-                        <ul className="space-y-2 border-t border-zinc-800 px-4 py-3">
-                          {row.breaks.map((breakRow) => (
-                            <li
-                              key={breakRow.id}
-                              className="flex items-center justify-between gap-3 text-sm"
-                            >
-                              <span className="text-zinc-300">
-                                {breakRow.label}
-                                <span className="ml-2 text-zinc-500">
-                                  {breakRow.spins}/{row.spinsPerBreak}
-                                </span>
-                              </span>
-                              <span className="tabular-nums text-zinc-100">
-                                {money(breakRow.sales)}
-                              </span>
-                            </li>
-                          ))}
-                        </ul>
+                        <div className="space-y-4 border-t border-zinc-800 px-4 py-3">
+                          <div>
+                            <p className="text-xs tracking-wide text-zinc-500 uppercase">
+                              Ripped this stream
+                            </p>
+                            <RippedList
+                              rows={row.ripped || []}
+                              empty="No packs counted on this stream."
+                            />
+                          </div>
+                          <ul className="space-y-3">
+                            {row.breaks.map((breakRow) => {
+                              const ripped = rippedPacks(breakRow.packs);
+                              return (
+                                <li
+                                  key={breakRow.id}
+                                  className="rounded-xl bg-zinc-950/70 px-3 py-3"
+                                >
+                                  <div className="flex items-center justify-between gap-3 text-sm">
+                                    <span className="text-zinc-300">
+                                      {breakRow.label}
+                                      <span className="ml-2 text-zinc-500">
+                                        {breakRow.spins}/{row.spinsPerBreak}
+                                      </span>
+                                    </span>
+                                    <span className="tabular-nums text-zinc-100">
+                                      {money(breakRow.sales)}
+                                    </span>
+                                  </div>
+                                  {ripped.length === 0 ? (
+                                    <p className="mt-2 text-xs text-zinc-500">
+                                      No packs counted.
+                                    </p>
+                                  ) : (
+                                    <ul className="mt-2 space-y-1">
+                                      {ripped.map((pack) => (
+                                        <li
+                                          key={pack.key || pack.name}
+                                          className="flex items-center justify-between gap-3 text-xs"
+                                        >
+                                          <span className="min-w-0 truncate text-zinc-400">
+                                            {pack.name}
+                                          </span>
+                                          <span className="tabular-nums text-zinc-200">
+                                            {pack.qty}
+                                          </span>
+                                        </li>
+                                      ))}
+                                    </ul>
+                                  )}
+                                </li>
+                              );
+                            })}
+                          </ul>
+                        </div>
                       ) : null}
                     </li>
                   );
