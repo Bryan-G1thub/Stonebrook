@@ -30,11 +30,15 @@ export type Sale = {
   showDate?: string;
   channel?: string;
   soldAt: string;
-  kind?: "show" | "break";
+  kind?: "show" | "break" | "remove";
   streamId?: string;
   roundId?: string;
   breakLabel?: string;
   presetName?: string;
+  /** Why units left stock outside a show/break (sold elsewhere, gave away, …). */
+  note?: string;
+  /** Groups a multi-unit removal so Undo can put the whole pull back. */
+  batchId?: string;
 };
 
 export type ShortageEvent = {

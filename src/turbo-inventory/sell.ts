@@ -75,17 +75,113 @@ export function sellOneUnit(
   };
 }
 
+export type RemoveResult =
+  | {
+      status: "removed";
+      database: InventoryDatabase;
+      name: string;
+      remaining: number;
+      removed: number;
+    }
+  | { status: "missing" }
+  | { status: "empty"; name: string }
+  | { status: "short"; name: string; onHand: number };
+
+export function removeUnits(
+  database: InventoryDatabase,
+  barcode: string,
+  qty: number,
+  note: string,
+  soldAt: string,
+  batchId: string,
+): RemoveResult {
+  const trimmed = note.trim();
+  const qtyWanted = Math.max(0, Math.floor(qty));
+  if (!trimmed || qtyWanted <= 0) return { status: "missing" };
+
+  const code = storedBarcode(database, barcode);
+  if (!code) return { status: "missing" };
+
+  const name =
+    database.products.find((product) => product.barcode === code)?.name ?? "";
+  const onHand = unitsOnHand(database.lots, code);
+  if (onHand <= 0) {
+    return name ? { status: "empty", name } : { status: "missing" };
+  }
+  if (qtyWanted > onHand) {
+    return { status: "short", name: name || barcode, onHand };
+  }
+
+  let lots = database.lots.slice();
+  let sales = database.sales.slice();
+  let left = qtyWanted;
+  while (left > 0) {
+    const lot = bottomLot(lots, code);
+    if (!lot) break;
+    const unitCostCents = costOfNextUnit(lot);
+    const sale: Sale = {
+      id: `${batchId}-${left}`,
+      barcode: code,
+      lotId: lot.id,
+      unitCostCents,
+      stream: `Removed · ${trimmed}`,
+      channel: "Removed",
+      soldAt,
+      kind: "remove",
+      note: trimmed,
+      batchId,
+    };
+    sales = [sale, ...sales];
+    lots = lots.map((entry) =>
+      entry.id === lot.id ? { ...entry, remaining: entry.remaining - 1 } : entry,
+    );
+    left -= 1;
+  }
+
+  if (left > 0) {
+    return { status: "short", name: name || barcode, onHand };
+  }
+
+  return {
+    status: "removed",
+    database: { ...database, lots, sales },
+    name: name || barcode,
+    remaining: unitsOnHand(lots, code),
+    removed: qtyWanted,
+  };
+}
+
+function restoreSaleLots(
+  lots: InventoryDatabase["lots"],
+  sales: Sale[],
+) {
+  const restored = new Map<string, number>();
+  for (const sale of sales) {
+    restored.set(sale.lotId, (restored.get(sale.lotId) || 0) + 1);
+  }
+  return lots.map((lot) => {
+    const add = restored.get(lot.id) || 0;
+    if (!add || lot.quantity <= 0) return lot;
+    return {
+      ...lot,
+      remaining: Math.min(lot.quantity, lot.remaining + add),
+    };
+  });
+}
+
 export function undoSale(database: InventoryDatabase, saleId: string): InventoryDatabase {
   const sale = database.sales.find((entry) => entry.id === saleId);
   if (!sale) return database;
 
+  const batch =
+    sale.kind === "remove" && sale.batchId
+      ? database.sales.filter((entry) => entry.batchId === sale.batchId)
+      : [sale];
+  const ids = new Set(batch.map((entry) => entry.id));
+
   return {
     ...database,
-    sales: database.sales.filter((entry) => entry.id !== saleId),
-    lots: database.lots.map((lot) =>
-      lot.id === sale.lotId && lot.remaining < lot.quantity
-        ? { ...lot, remaining: lot.remaining + 1 }
-        : lot,
-    ),
+    sales: database.sales.filter((entry) => !ids.has(entry.id)),
+    lots: restoreSaleLots(database.lots, batch),
   };
 }

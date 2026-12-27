@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { onAuthStateChanged, signInWithEmailAndPassword, signOut, type User } from "firebase/auth";
 import { onSnapshot } from "firebase/firestore";
-import { Trash2, X } from "lucide-react";
+import { MoreVertical, Trash2, X } from "lucide-react";
 import { inventoryAuth, isFirebaseConfigured } from "@/turbo-inventory/firebase";
 import { formatCents, parseDollarsToCents, parseQuantity } from "@/turbo-inventory/money";
 import {
@@ -13,7 +13,7 @@ import {
   unitsOnHand,
 } from "@/turbo-inventory/stack";
 import { barcodesMatch, normalizeBarcode } from "@/turbo-inventory/barcode";
-import { sellOneUnit, showLabel, undoSale } from "@/turbo-inventory/sell";
+import { removeUnits, sellOneUnit, showLabel, undoSale } from "@/turbo-inventory/sell";
 import {
   cacheDatabaseLocally,
   generateId,
@@ -38,6 +38,7 @@ import {
   generateInternalUpcA,
 } from "@/turbo-inventory/barcode";
 import { looseInventoryMatch } from "@/turbo-inventory/names";
+import { barcodeLabelSvg } from "@/turbo-inventory/printBarcode";
 import Scanner from "./Scanner";
 
 function repairBlankBarcodeLots(database: InventoryDatabase): InventoryDatabase {
@@ -106,6 +107,11 @@ export default function SourcingApp() {
   const [activeShow, setActiveShow] = useState<{ date: string; channel: string } | null>(null);
   const [sessionScans, setSessionScans] = useState<SessionScan[]>([]);
   const [confirmScan, setConfirmScan] = useState<SessionScan | null>(null);
+  const [printItem, setPrintItem] = useState<{
+    name: string;
+    barcode: string;
+    sku: string | null;
+  } | null>(null);
   const databaseRef = useRef(database);
   databaseRef.current = database;
 
@@ -245,7 +251,8 @@ export default function SourcingApp() {
       return (
         name.toLowerCase().includes(q) ||
         sale.barcode.toLowerCase().includes(q) ||
-        sale.stream.toLowerCase().includes(q)
+        sale.stream.toLowerCase().includes(q) ||
+        (sale.note || "").toLowerCase().includes(q)
       );
     });
   }, [database.products, database.sales, stockQuery]);
@@ -359,6 +366,39 @@ export default function SourcingApp() {
       ...current,
       lots: current.lots.filter((entry) => entry.id !== lot.id),
     }));
+  };
+
+  const removeFromStock = (code: string, qty: number, note: string) => {
+    const soldAt = new Date().toISOString();
+    const batchId = generateId();
+    const result = removeUnits(
+      databaseRef.current,
+      code,
+      qty,
+      note,
+      soldAt,
+      batchId,
+    );
+    if (result.status !== "removed") {
+      setNotice(
+        result.status === "short"
+          ? `Only ${result.onHand} of ${result.name} on hand.`
+          : result.status === "empty"
+            ? `${result.name} is already gone.`
+            : "Couldn't remove that stock.",
+      );
+      return false;
+    }
+    databaseRef.current = result.database;
+    setDatabase(result.database);
+    void transactDatabase((current) => {
+      const again = removeUnits(current, code, qty, note, soldAt, batchId);
+      return again.status === "removed" ? again.database : current;
+    }).catch(() => setNotice("Couldn't save that removal."));
+    setNotice(
+      `Removed ${result.removed} × ${result.name} · ${note.trim()} · ${result.remaining} left.`,
+    );
+    return true;
   };
 
   const openSell = () => {
@@ -721,6 +761,16 @@ export default function SourcingApp() {
                   setStep("details");
                 }}
                 onRemove={removeLot}
+                onRemoveStock={(qty, note) =>
+                  removeFromStock(product.barcode, qty, note)
+                }
+                onPrint={() =>
+                  setPrintItem({
+                    name: product.name,
+                    barcode: product.barcode,
+                    sku: product.sku,
+                  })
+                }
                 onUpdateCost={updateLotCost}
                 canRemove={(lotId) => !database.sales.some((sale) => sale.lotId === lotId)}
               />
@@ -760,7 +810,80 @@ export default function SourcingApp() {
           </button>
         </div>
       </div>
+      {printItem ? (
+        <PrintBarcodeSheet
+          item={printItem}
+          onClose={() => setPrintItem(null)}
+        />
+      ) : null}
     </main>
+  );
+}
+
+function PrintBarcodeSheet({
+  item,
+  onClose,
+}: {
+  item: { name: string; barcode: string; sku: string | null };
+  onClose: () => void;
+}) {
+  let svg = "";
+  let error = "";
+  try {
+    svg = barcodeLabelSvg(item.barcode);
+  } catch (caught) {
+    error =
+      caught instanceof Error ? caught.message : "Couldn't build that barcode.";
+  }
+
+  return (
+    <div className="barcode-print-root fixed inset-0 z-40 flex items-end justify-center bg-zinc-950/40 p-4 sm:items-center print:static print:bg-white print:p-0">
+      <style>{`
+        @media print {
+          body * { visibility: hidden !important; }
+          .barcode-print-root, .barcode-print-root * { visibility: visible !important; }
+          .barcode-print-root { position: absolute !important; inset: 0 !important; background: white !important; }
+        }
+      `}</style>
+      <div className="w-full max-w-sm rounded-2xl bg-white p-5 shadow-xl print:max-w-none print:rounded-none print:shadow-none">
+        <div className="print:hidden">
+          <p className="text-xs font-medium tracking-[0.16em] text-zinc-400 uppercase">
+            Print barcode
+          </p>
+        </div>
+        <div className="mt-4 text-center">
+          <h2 className="text-lg font-semibold leading-snug">{item.name}</h2>
+          {item.sku ? (
+            <p className="mt-1 text-xs text-zinc-500">{item.sku}</p>
+          ) : null}
+          {error ? (
+            <p className="mt-4 text-sm text-red-600">{error}</p>
+          ) : (
+            <div
+              className="mt-4 flex justify-center"
+              dangerouslySetInnerHTML={{ __html: svg }}
+            />
+          )}
+        </div>
+        <div className="mt-5 grid grid-cols-2 gap-2 print:hidden">
+          <button
+            type="button"
+            onClick={onClose}
+            className="rounded-xl border border-zinc-300 py-3 text-sm font-medium"
+          >
+            Close
+          </button>
+          <button
+            type="button"
+            disabled={Boolean(error)}
+            onClick={() => window.print()}
+            className="rounded-xl bg-zinc-900 py-3 text-sm font-medium text-white disabled:bg-zinc-300"
+          >
+            Print
+          </button>
+        </div>
+      </div>
+    </div>
   );
 }
 
@@ -1136,6 +1259,8 @@ function ProductStack({
   onImage,
   onAddStock,
   onRemove,
+  onRemoveStock,
+  onPrint,
   onUpdateCost,
   canRemove,
 }: {
@@ -1149,6 +1274,8 @@ function ProductStack({
   onImage: (imageUrl: string | null) => void;
   onAddStock: () => void;
   onRemove: (lot: Lot) => void;
+  onRemoveStock: (qty: number, note: string) => boolean;
+  onPrint: () => void;
   onUpdateCost: (lotId: string, quantity: number, totalCostCents: number) => void;
   canRemove: (lotId: string) => boolean;
 }) {
@@ -1158,6 +1285,13 @@ function ProductStack({
   const [imageBroken, setImageBroken] = useState(false);
   const [compressing, setCompressing] = useState(false);
   const [editError, setEditError] = useState("");
+  const [removing, setRemoving] = useState(false);
+  const [removeQty, setRemoveQty] = useState("1");
+  const [removeNote, setRemoveNote] = useState("");
+  const [removeError, setRemoveError] = useState("");
+  const [menuOpen, setMenuOpen] = useState(false);
+  const removeFormRef = useRef<HTMLDivElement | null>(null);
+  const menuRef = useRef<HTMLDivElement | null>(null);
   const ordered = newestFirst(lots);
   const bottom = bottomLot(lots, barcode);
   const onHand = unitsOnHand(lots);
@@ -1170,6 +1304,25 @@ function ProductStack({
   useEffect(() => {
     setImageBroken(false);
   }, [imageUrl, name]);
+
+  useEffect(() => {
+    if (!removing) return;
+    removeFormRef.current?.scrollIntoView({
+      behavior: "smooth",
+      block: "center",
+    });
+  }, [removing]);
+
+  useEffect(() => {
+    if (!menuOpen) return;
+    const onPointer = (event: MouseEvent) => {
+      if (!menuRef.current?.contains(event.target as Node)) {
+        setMenuOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", onPointer);
+    return () => document.removeEventListener("mousedown", onPointer);
+  }, [menuOpen]);
 
   useEffect(() => {
     if (imageUrl || imageManual || !name.trim()) return;
@@ -1214,8 +1367,38 @@ function ProductStack({
   };
 
   return (
-    <li className="flex h-full flex-col rounded-2xl border border-sky-100/90 bg-white p-4 shadow-sm shadow-sky-100/40">
-      <div className="flex items-start gap-3">
+    <li className="relative flex h-full flex-col rounded-2xl border border-sky-100/90 bg-white p-4 shadow-sm shadow-sky-100/40">
+      <div className="absolute top-3 right-3" ref={menuRef}>
+        <button
+          type="button"
+          aria-label={`More actions for ${name}`}
+          aria-haspopup="menu"
+          aria-expanded={menuOpen}
+          onClick={() => setMenuOpen((open) => !open)}
+          className="flex size-10 items-center justify-center rounded-lg text-zinc-500 hover:bg-zinc-50 hover:text-zinc-800"
+        >
+          <MoreVertical className="size-5" />
+        </button>
+        {menuOpen ? (
+          <div
+            role="menu"
+            className="absolute right-0 z-10 mt-1 min-w-40 rounded-xl border border-zinc-200 bg-white py-1 shadow-lg"
+          >
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                setMenuOpen(false);
+                onPrint();
+              }}
+              className="block w-full px-3 py-2.5 text-left text-sm text-zinc-800 hover:bg-zinc-50"
+            >
+              Print barcode
+            </button>
+          </div>
+        ) : null}
+      </div>
+      <div className="flex items-start gap-3 pr-8">
         <div className="flex size-20 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-sky-50 ring-1 ring-sky-100">
           {(editing ? draftImage : imageUrl) && !imageBroken ? (
             // eslint-disable-next-line @next/next/no-img-element
@@ -1267,6 +1450,20 @@ function ProductStack({
             >
               Add stock
             </button>
+            {onHand > 0 ? (
+              <button
+                type="button"
+                onClick={() => {
+                  setRemoving(true);
+                  setRemoveQty("1");
+                  setRemoveNote("");
+                  setRemoveError("");
+                }}
+                className="text-xs font-medium text-red-600/80 underline"
+              >
+                Remove
+              </button>
+            ) : null}
           </div>
         </div>
       </div>
@@ -1345,6 +1542,92 @@ function ProductStack({
           ? ` · bottom price ${formatCents(Math.round(bottom.totalCostCents / bottom.quantity))}`
           : ""}
       </p>
+      {removing ? (
+        <div
+          ref={removeFormRef}
+          className="mt-3 scroll-mb-28 rounded-xl bg-red-50/80 px-3 py-3 ring-1 ring-red-100"
+        >
+          <p className="text-sm font-medium text-red-950">Remove from stock</p>
+          <p className="mt-1 text-xs text-red-900/70">
+            Pulls oldest units first. Add a note so you remember why.
+          </p>
+          <label className="mt-3 block text-xs text-zinc-500">
+            Quantity
+            <input
+              value={removeQty}
+              inputMode="numeric"
+              onChange={(event) => setRemoveQty(event.target.value)}
+              className="mt-1 w-full rounded-lg border border-zinc-300 bg-white px-2 py-2 text-base"
+            />
+          </label>
+          <div className="mt-2 flex flex-wrap gap-2">
+            {["Sold elsewhere", "Gave it away", "Damaged / lost"].map((reason) => (
+              <button
+                key={reason}
+                type="button"
+                onClick={() => setRemoveNote(reason)}
+                className={`rounded-full px-3 py-1.5 text-xs font-medium ${
+                  removeNote === reason
+                    ? "bg-zinc-900 text-white"
+                    : "bg-white text-zinc-700 ring-1 ring-zinc-200"
+                }`}
+              >
+                {reason}
+              </button>
+            ))}
+          </div>
+          <label className="mt-2 block text-xs text-zinc-500">
+            Note
+            <input
+              value={removeNote}
+              onChange={(event) => setRemoveNote(event.target.value)}
+              placeholder="Sold elsewhere, gave it away…"
+              className="mt-1 w-full rounded-lg border border-zinc-300 bg-white px-2 py-2 text-base"
+            />
+          </label>
+          {removeError ? (
+            <p className="mt-2 text-xs text-red-600">{removeError}</p>
+          ) : null}
+          <div className="mt-3 flex gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                const qty = parseQuantity(removeQty);
+                const note = removeNote.trim();
+                if (qty == null || qty <= 0) {
+                  setRemoveError("Enter how many to remove.");
+                  return;
+                }
+                if (qty > onHand) {
+                  setRemoveError(`Only ${onHand} on hand.`);
+                  return;
+                }
+                if (!note) {
+                  setRemoveError("Add a note, like sold elsewhere or gave it away.");
+                  return;
+                }
+                if (onRemoveStock(qty, note)) {
+                  setRemoving(false);
+                  setRemoveError("");
+                }
+              }}
+              className="rounded-lg bg-red-700 px-3 py-1.5 text-sm text-white"
+            >
+              Remove
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setRemoving(false);
+                setRemoveError("");
+              }}
+              className="rounded-lg px-3 py-1.5 text-sm text-zinc-500"
+            >
+              Cancel
+            </button>
+          </div>
+        </div>
+      ) : null}
       <ol className="mt-3 flex-1 space-y-2">
         {ordered.map((lot) => (
           <LotRow
@@ -1658,6 +1941,7 @@ function SoldList({
                         hour: "numeric",
                         minute: "2-digit",
                       }).format(new Date(sale.soldAt))}
+                      {sale.note ? ` · ${sale.note}` : ""}
                     </span>
                   </span>
                   {sale.id === latestId && (

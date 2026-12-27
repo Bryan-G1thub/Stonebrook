@@ -41,7 +41,13 @@ function isSale(value: unknown): value is Sale {
     sale.unitCostCents >= 0 &&
     typeof sale.stream === "string" &&
     sale.stream.trim().length > 0 &&
-    typeof sale.soldAt === "string"
+    typeof sale.soldAt === "string" &&
+    (sale.note == null || typeof sale.note === "string") &&
+    (sale.batchId == null || typeof sale.batchId === "string") &&
+    (sale.kind == null ||
+      sale.kind === "show" ||
+      sale.kind === "break" ||
+      sale.kind === "remove")
   );
 }
 
