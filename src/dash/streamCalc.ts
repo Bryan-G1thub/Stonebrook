@@ -2,12 +2,20 @@ import { countsAsSpin, isGiveawayOrder, isOtherOrder } from "./orderKind";
 import { costLineTotal } from "./streamParse";
 import type {
   BreakStream,
+  CostLine,
   Round,
   RoundSummary,
   StreamOrder,
   StreamSummary,
   StreamTotals,
 } from "./streamTypes";
+
+export type PackCostRow = {
+  name: string;
+  qty: number;
+  cost: number;
+  unit: number | null;
+};
 
 export function r2(n: number) {
   return Math.round(n * 100) / 100;
@@ -19,6 +27,41 @@ export function money(n: number) {
     maximumFractionDigits: 2,
   });
   return n < 0 ? `-$${abs}` : `$${abs}`;
+}
+
+function lineQty(line: CostLine) {
+  if (line.preset || line.qty != null) {
+    return Math.max(0, Number(line.qty) || 0);
+  }
+  return 0;
+}
+
+/** Stream-wide packs / promos / other costs that actually ran. */
+export function streamPackCosts(stream: BreakStream): PackCostRow[] {
+  const map = new Map<string, { qty: number; cost: number }>();
+  for (const round of stream.rounds) {
+    for (const line of round.costs || []) {
+      const cost = costLineTotal(line, stream.packPrices);
+      const qty = lineQty(line);
+      if (cost <= 0 && qty <= 0) continue;
+      const name = line.name.trim() || "Cost";
+      const prev = map.get(name) || { qty: 0, cost: 0 };
+      prev.qty += qty;
+      prev.cost += cost;
+      map.set(name, prev);
+    }
+  }
+  return [...map.entries()]
+    .map(([name, row]) => ({
+      name,
+      qty: row.qty,
+      cost: r2(row.cost),
+      unit: row.qty > 0 ? r2(row.cost / row.qty) : null,
+    }))
+    .sort(
+      (a, b) =>
+        b.qty - a.qty || b.cost - a.cost || a.name.localeCompare(b.name),
+    );
 }
 
 export function roundCost(

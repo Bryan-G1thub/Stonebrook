@@ -1,9 +1,9 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useDashAuth } from "@/dash/auth";
-import { money, summarizeStream } from "@/dash/streamCalc";
+import { money, streamPackCosts, summarizeStream } from "@/dash/streamCalc";
 import {
   addCost,
   addManualSale,
@@ -49,6 +49,8 @@ export default function StreamBoard({ streamId }: { streamId: string }) {
   const [tiktok, setTiktok] = useState<TikTokUiStatus | null>(null);
   const [catchUpOpen, setCatchUpOpen] = useState(false);
   const [catchUpDraft, setCatchUpDraft] = useState("");
+  const [packCostOpen, setPackCostOpen] = useState(false);
+  const breakDetailRef = useRef<HTMLElement | null>(null);
 
   useEffect(() => {
     if (!user) return;
@@ -121,6 +123,20 @@ export default function StreamBoard({ streamId }: { streamId: string }) {
   const lastRound = boardRounds[boardRounds.length - 1] ?? null;
   const activeRound =
     boardRounds.find((round) => round.id === viewRoundId) || lastRound;
+  const packCostRows = useMemo(
+    () => (stream ? streamPackCosts(stream) : []),
+    [stream],
+  );
+
+  const selectRound = (roundId: string | null) => {
+    setViewRoundId(roundId);
+    window.requestAnimationFrame(() => {
+      breakDetailRef.current?.scrollIntoView({
+        behavior: "smooth",
+        block: "start",
+      });
+    });
+  };
 
   useEffect(() => {
     if (!stream || !activeRound) return;
@@ -228,17 +244,17 @@ export default function StreamBoard({ streamId }: { streamId: string }) {
   const live = stream.status === "live";
 
   return (
-    <main className="min-h-dvh bg-zinc-50 text-zinc-900">
-      <div className="mx-auto max-w-5xl px-4 pt-[max(1rem,env(safe-area-inset-top))] pb-[max(2rem,env(safe-area-inset-bottom))]">
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div>
+    <main className="min-h-dvh overflow-x-hidden bg-zinc-50 text-zinc-900">
+      <div className="mx-auto w-full max-w-5xl px-4 pt-[max(1rem,env(safe-area-inset-top))] pb-[max(2rem,env(safe-area-inset-bottom))]">
+        <div className="flex items-start justify-between gap-3">
+          <div className="min-w-0">
             <Link
               href="/dash/streams"
               className="text-xs font-medium tracking-[0.16em] text-zinc-400 uppercase"
             >
               ← Streams
             </Link>
-            <h1 className="mt-1 text-2xl font-semibold tracking-tight sm:text-3xl">
+            <h1 className="mt-1 truncate text-2xl font-semibold tracking-tight sm:text-3xl">
               {stream.name}
             </h1>
             <p className="mt-1 text-sm text-zinc-500">
@@ -248,7 +264,7 @@ export default function StreamBoard({ streamId }: { streamId: string }) {
                 : ""}
             </p>
           </div>
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex shrink-0 flex-wrap items-center justify-end gap-1 sm:gap-2">
             {live && (
               <>
                 <button
@@ -258,7 +274,7 @@ export default function StreamBoard({ streamId }: { streamId: string }) {
                     setCatchUpDraft(toDatetimeLocalValue(stream.start));
                     setCatchUpOpen((open) => !open);
                   }}
-                  className="rounded-xl border border-zinc-300 bg-white px-3 py-2 text-sm"
+                  className="min-h-10 rounded-xl border border-zinc-300 bg-white px-3 py-2 text-sm"
                 >
                   Catch up
                 </button>
@@ -273,7 +289,7 @@ export default function StreamBoard({ streamId }: { streamId: string }) {
                       setBusy(false);
                     }
                   }}
-                  className="rounded-xl border border-zinc-300 bg-white px-3 py-2 text-sm"
+                  className="min-h-10 rounded-xl border border-zinc-300 bg-white px-3 py-2 text-sm"
                 >
                   End
                 </button>
@@ -295,14 +311,14 @@ export default function StreamBoard({ streamId }: { streamId: string }) {
                   setBusy(false);
                 }
               }}
-              className="rounded-xl px-3 py-2 text-sm text-red-600"
+              className="min-h-10 rounded-xl px-3 py-2 text-sm text-red-600"
             >
               Delete
             </button>
             <button
               type="button"
               onClick={() => void signOutUser()}
-              className="rounded-lg px-3 py-2 text-sm text-zinc-500"
+              className="min-h-10 rounded-lg px-3 py-2 text-sm text-zinc-500"
             >
               Sign out
             </button>
@@ -379,29 +395,29 @@ export default function StreamBoard({ streamId }: { streamId: string }) {
           </section>
         )}
 
-        <section className="mt-5 rounded-2xl border border-zinc-200 bg-white p-4 sm:p-5">
-          <div className="flex flex-wrap items-end justify-between gap-4">
-            <div>
+        <section className="mt-5 min-w-0 rounded-2xl border border-zinc-200 bg-white p-4 sm:p-5">
+          <div className="grid grid-cols-2 items-end gap-3 sm:flex sm:flex-wrap sm:justify-between sm:gap-4">
+            <div className="min-w-0">
               <p className="text-xs text-zinc-400 uppercase tracking-wide">
                 Sales (paid)
               </p>
-              <p className="text-4xl font-semibold tabular-nums tracking-tight text-zinc-900">
+              <p className="text-3xl font-semibold tabular-nums tracking-tight text-zinc-900 sm:text-4xl">
                 {money(summary.totals.rev)}
               </p>
             </div>
-            <div>
+            <div className="min-w-0">
               <p className="text-xs text-zinc-400 uppercase tracking-wide">
                 Net after fees + cost
               </p>
               <p
-                className={`text-3xl font-semibold tabular-nums ${
+                className={`text-2xl font-semibold tabular-nums sm:text-3xl ${
                   summary.totals.net >= 0 ? "text-emerald-600" : "text-red-600"
                 }`}
               >
                 {money(summary.totals.net)}
               </p>
             </div>
-            <label className="text-sm text-zinc-500">
+            <label className="col-span-2 text-sm text-zinc-500 sm:col-span-1">
               Fee %
               <input
                 type="number"
@@ -412,47 +428,138 @@ export default function StreamBoard({ streamId }: { streamId: string }) {
                 onBlur={(event) =>
                   void updateFee(stream.id, Number(event.target.value))
                 }
-                className="mt-1 block w-20 rounded-xl border border-zinc-300 bg-white px-3 py-2 text-base outline-none focus:border-zinc-900 disabled:bg-zinc-100"
+                className="mt-1 block h-11 w-24 rounded-xl border border-zinc-300 bg-white px-3 py-2 text-base outline-none focus:border-zinc-900 disabled:bg-zinc-100"
               />
             </label>
           </div>
           <div className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-4">
-            {[
-              ["Pending", money(summary.totals.pending)],
-              ["Pack cost", money(summary.totals.cost)],
-              ["Fees", money(summary.totals.fee)],
-              ["Failed", money(summary.totals.fail)],
-            ].map(([label, value]) => (
-              <div
-                key={label}
-                className="rounded-xl bg-zinc-50 px-3 py-2"
-              >
-                <p className="text-[11px] text-zinc-400 uppercase tracking-wide">
-                  {label}
-                </p>
-                <p className="mt-0.5 text-sm font-semibold tabular-nums">{value}</p>
-              </div>
-            ))}
+            <div className="rounded-xl bg-zinc-50 px-3 py-2">
+              <p className="text-[11px] text-zinc-400 uppercase tracking-wide">
+                Pending
+              </p>
+              <p className="mt-0.5 text-sm font-semibold tabular-nums">
+                {money(summary.totals.pending)}
+              </p>
+            </div>
+            <button
+              type="button"
+              aria-expanded={packCostOpen}
+              onClick={() => setPackCostOpen((open) => !open)}
+              className="rounded-xl bg-zinc-50 px-3 py-2 text-left"
+            >
+              <p className="flex items-center justify-between gap-2 text-[11px] text-zinc-400 uppercase tracking-wide">
+                Pack cost
+                <span aria-hidden className="text-zinc-500">
+                  {packCostOpen ? "▴" : "▾"}
+                </span>
+              </p>
+              <p className="mt-0.5 text-sm font-semibold tabular-nums">
+                {money(summary.totals.cost)}
+              </p>
+            </button>
+            <div className="rounded-xl bg-zinc-50 px-3 py-2">
+              <p className="text-[11px] text-zinc-400 uppercase tracking-wide">
+                Fees
+              </p>
+              <p className="mt-0.5 text-sm font-semibold tabular-nums">
+                {money(summary.totals.fee)}
+              </p>
+            </div>
+            <div className="rounded-xl bg-zinc-50 px-3 py-2">
+              <p className="text-[11px] text-zinc-400 uppercase tracking-wide">
+                Failed
+              </p>
+              <p className="mt-0.5 text-sm font-semibold tabular-nums">
+                {money(summary.totals.fail)}
+              </p>
+            </div>
           </div>
-
+          {packCostOpen ? (
+            <div className="mt-3 rounded-xl border border-zinc-100 bg-zinc-50 px-3 py-2">
+              {packCostRows.length === 0 ? (
+                <p className="py-1 text-sm text-zinc-400">
+                  No packs or promos counted yet.
+                </p>
+              ) : (
+                <ul className="divide-y divide-zinc-200/80">
+                  {packCostRows.map((row) => (
+                    <li
+                      key={row.name}
+                      className="flex items-start justify-between gap-3 py-2 text-sm"
+                    >
+                      <span className="min-w-0">
+                        <span className="block truncate font-medium text-zinc-800">
+                          {row.qty > 0 ? `${row.qty} × ` : ""}
+                          {row.name}
+                        </span>
+                        {row.unit != null ? (
+                          <span className="text-xs tabular-nums text-zinc-500">
+                            @ {money(row.unit)}
+                          </span>
+                        ) : null}
+                      </span>
+                      <span className="shrink-0 font-semibold tabular-nums text-zinc-800">
+                        {money(row.cost)}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          ) : null}
         </section>
 
-        <BreakStockPicker
-          streamId={stream.id}
-          roundId={activeRound.id}
-          costs={activeRound.costs}
-          live={live}
-        />
+        <nav
+          aria-label="Breaks"
+          className="sticky top-0 z-20 -mx-4 mt-4 overflow-x-auto border-b border-zinc-200 bg-zinc-50/95 px-4 py-2 backdrop-blur"
+        >
+          <div className="flex gap-2 pb-0.5">
+            {[...boardRounds].reverse().map((round) => {
+              const selected = round.id === activeRound.id;
+              const label =
+                round.breakNumber != null
+                  ? `#${round.breakNumber}`
+                  : round.name;
+              return (
+                <button
+                  key={round.id}
+                  type="button"
+                  onClick={() =>
+                    selectRound(round.id === lastRound.id ? null : round.id)
+                  }
+                  className={`min-h-10 shrink-0 rounded-full px-3.5 py-2 text-sm font-medium ${
+                    selected
+                      ? "bg-zinc-900 text-white"
+                      : "bg-white text-zinc-700 ring-1 ring-zinc-200"
+                  }`}
+                >
+                  {label}
+                  <span
+                    className={`ml-1.5 text-xs font-normal ${
+                      selected ? "text-white/60" : "text-zinc-400"
+                    }`}
+                  >
+                    {round.n}/{SPINS_PER_BREAK}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </nav>
 
-        <div className="mt-4 grid gap-4 lg:grid-cols-[1.3fr_1fr]">
-          <section className="rounded-2xl border border-zinc-200 bg-white p-4 sm:p-5">
+        <div className="flex min-w-0 flex-col">
+        <div className="order-1 mt-4 grid min-w-0 gap-4 lg:order-2 lg:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)]">
+          <section
+            ref={breakDetailRef}
+            className="min-w-0 scroll-mt-16 rounded-2xl border border-zinc-200 bg-white p-4 sm:p-5"
+          >
             <div className="flex flex-wrap items-start justify-between gap-2">
-              <div>
+              <div className="min-w-0">
                 <h2 className="text-lg font-semibold">
                   {activeRound.breakNumber != null
                     ? `#${activeRound.breakNumber}`
                     : activeRound.name}
-                  {activeRound.id === lastRound.id ? " · live" : ""}
+                  {live && activeRound.id === lastRound.id ? " · live" : ""}
                 </h2>
                 <p className="mt-1 text-sm text-zinc-500">
                   {activeRound.n} paid spins
@@ -506,7 +613,7 @@ export default function StreamBoard({ streamId }: { streamId: string }) {
                     const qty = Math.max(0, Number(line.qty) || 0);
                     const total = Math.max(0, Number(line.amount) || 0);
                     return (
-                      <div key={line.id} className="flex items-center gap-2">
+                      <div key={line.id} className="flex min-w-0 items-center gap-2">
                         <span className="min-w-0 flex-1 truncate text-sm">
                           {line.name}
                         </span>
@@ -612,26 +719,45 @@ export default function StreamBoard({ streamId }: { streamId: string }) {
                     ) : null}
                   </p>
                 </div>
-                <button
-                  type="button"
-                  disabled={activeRound.n === 0}
-                  onClick={() => {
-                    const label =
-                      activeRound.breakNumber != null
-                        ? `break-${activeRound.breakNumber}`
-                        : activeRound.name.replace(/\s+/g, "-").toLowerCase();
-                    downloadSpinsCsv(
-                      activeRound.orders,
-                      `${stream.name}-${label}-spins.csv`,
-                      roundsById,
-                    );
-                  }}
-                  className="rounded-lg border border-zinc-300 px-3 py-1.5 text-xs font-medium text-zinc-700 disabled:opacity-40"
-                >
-                  Download Excel
-                </button>
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    disabled={activeRound.n === 0}
+                    onClick={() => {
+                      const label =
+                        activeRound.breakNumber != null
+                          ? `break-${activeRound.breakNumber}`
+                          : activeRound.name.replace(/\s+/g, "-").toLowerCase();
+                      downloadSpinsCsv(
+                        activeRound.orders,
+                        `${stream.name}-${label}-spins.csv`,
+                        roundsById,
+                      );
+                    }}
+                    className="min-h-9 rounded-lg border border-zinc-300 px-3 py-1.5 text-xs font-medium text-zinc-700 disabled:opacity-40"
+                  >
+                    This break
+                  </button>
+                  <button
+                    type="button"
+                    disabled={
+                      summary.totals.rev <= 0 &&
+                      summary.rounds.every((round) => round.n === 0)
+                    }
+                    onClick={() =>
+                      downloadSpinsCsv(
+                        allStreamOrders(stream),
+                        `${stream.name}-all-spins.csv`,
+                        roundsById,
+                      )
+                    }
+                    className="min-h-9 rounded-lg border border-zinc-300 px-3 py-1.5 text-xs font-medium text-zinc-700 disabled:opacity-40"
+                  >
+                    All spins
+                  </button>
+                </div>
               </div>
-              <ul className="mt-2 max-h-72 space-y-2 overflow-auto">
+              <ul className="mt-2 max-h-[min(32rem,70dvh)] space-y-2 overflow-auto overscroll-contain lg:max-h-72">
                 {activeRound.orders.length === 0 ? (
                   <li className="py-3 text-sm text-zinc-400">
                     No spins yet. Add a manual sale.
@@ -643,83 +769,88 @@ export default function StreamBoard({ streamId }: { streamId: string }) {
                     return (
                     <li
                       key={order.id}
-                      className={`flex flex-wrap items-center gap-2 rounded-xl px-3 py-2 text-sm ${
+                      className={`min-w-0 rounded-xl px-3 py-2.5 text-sm ${
                         isZero ? "bg-red-50/70" : "bg-zinc-50"
                       }`}
                     >
-                      <span className="min-w-0 flex-1 truncate">
-                        {order.breakNumber != null ? (
-                          <span className="mr-1 font-medium tabular-nums text-zinc-500">
-                            #{order.breakNumber}
-                          </span>
-                        ) : null}
-                        {order.productName || order.buyer}
-                        {order.manual ? (
-                          <span className="text-zinc-400"> · manual</span>
-                        ) : null}
-                        {order.duplicate ? (
-                          <span className="ml-1 text-[10px] font-medium uppercase text-amber-700">
-                            Dup #
-                          </span>
-                        ) : null}
-                      </span>
-                      <span
-                        className={`rounded-full px-2 py-0.5 text-[10px] font-medium uppercase ${
-                          isZero
-                            ? "bg-red-100 text-red-700"
-                            : order.status === "paid"
-                              ? "bg-emerald-50 text-emerald-700"
-                              : order.status === "pending"
-                                ? "bg-amber-50 text-amber-700"
-                                : "bg-red-50 text-red-600"
-                        }`}
-                      >
-                        {isZero ? "zero $" : order.status}
-                      </span>
-                      <span className="w-16 text-right font-semibold tabular-nums">
-                        {money(order.amount)}
-                      </span>
-                      <select
-                        value={order.roundId}
-                        disabled={!live}
-                        onChange={(event) =>
-                          void moveOrder(stream.id,
-                            order.id,
-                            event.target.value,
-                          )
-                        }
-                        className="rounded-lg border border-zinc-300 bg-white px-1.5 py-1 text-xs disabled:bg-zinc-100"
-                      >
-                        {boardRounds.map((round) => (
-                          <option key={round.id} value={round.id}>
-                            {round.breakNumber != null
-                              ? `#${round.breakNumber}`
-                              : round.name}
-                          </option>
-                        ))}
-                      </select>
-                      {order.manual && live && (
-                        <>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              void toggleManualSale(stream.id, order.id)
+                      <div className="flex items-start gap-2">
+                        <span className="min-w-0 flex-1 break-words">
+                          {order.breakNumber != null ? (
+                            <span className="mr-1 font-medium tabular-nums text-zinc-500">
+                              #{order.breakNumber}
+                            </span>
+                          ) : null}
+                          {order.productName || order.buyer}
+                          {order.manual ? (
+                            <span className="text-zinc-400"> · manual</span>
+                          ) : null}
+                          {order.duplicate ? (
+                            <span className="ml-1 text-[10px] font-medium uppercase text-amber-700">
+                              Dup #
+                            </span>
+                          ) : null}
+                        </span>
+                        <span className="shrink-0 font-semibold tabular-nums">
+                          {money(order.amount)}
+                        </span>
+                      </div>
+                      <div className="mt-1.5 flex flex-wrap items-center gap-2">
+                        <span
+                          className={`rounded-full px-2 py-0.5 text-[10px] font-medium uppercase ${
+                            isZero
+                              ? "bg-red-100 text-red-700"
+                              : order.status === "paid"
+                                ? "bg-emerald-50 text-emerald-700"
+                                : order.status === "pending"
+                                  ? "bg-amber-50 text-amber-700"
+                                  : "bg-red-50 text-red-600"
+                          }`}
+                        >
+                          {isZero ? "zero $" : order.status}
+                        </span>
+                        {live ? (
+                          <select
+                            value={order.roundId}
+                            onChange={(event) =>
+                              void moveOrder(stream.id,
+                                order.id,
+                                event.target.value,
+                              )
                             }
-                            className="text-xs text-zinc-500"
+                            className="ml-auto min-h-9 rounded-lg border border-zinc-300 bg-white px-2 py-1 text-xs"
                           >
-                            {order.status === "paid" ? "Fail" : "Paid"}
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              void deleteManualSale(stream.id, order.id)
-                            }
-                            className="text-xs text-zinc-400"
-                          >
-                            ✕
-                          </button>
-                        </>
-                      )}
+                            {boardRounds.map((round) => (
+                              <option key={round.id} value={round.id}>
+                                {round.breakNumber != null
+                                  ? `#${round.breakNumber}`
+                                  : round.name}
+                              </option>
+                            ))}
+                          </select>
+                        ) : null}
+                        {order.manual && live && (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                void toggleManualSale(stream.id, order.id)
+                              }
+                              className="min-h-9 text-xs text-zinc-500"
+                            >
+                              {order.status === "paid" ? "Fail" : "Paid"}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                void deleteManualSale(stream.id, order.id)
+                              }
+                              className="min-h-9 px-1 text-xs text-zinc-400"
+                            >
+                              ✕
+                            </button>
+                          </>
+                        )}
+                      </div>
                     </li>
                     );
                   })
@@ -785,9 +916,9 @@ export default function StreamBoard({ streamId }: { streamId: string }) {
                         {[...giveaways].reverse().map((order) => (
                           <li
                             key={order.id}
-                            className="rounded-lg bg-violet-50 px-3 py-2 text-xs text-violet-950"
+                            className="min-w-0 rounded-lg bg-violet-50 px-3 py-2 text-xs text-violet-950"
                           >
-                            <span className="font-medium">
+                            <span className="block break-words font-medium">
                               {order.productName || order.buyer}
                             </span>
                             <span className="mt-0.5 block text-violet-700/70">
@@ -811,9 +942,9 @@ export default function StreamBoard({ streamId }: { streamId: string }) {
                         {[...otherOrders].reverse().map((order) => (
                           <li
                             key={order.id}
-                            className="rounded-lg bg-sky-50 px-3 py-2 text-xs text-sky-950"
+                            className="min-w-0 rounded-lg bg-sky-50 px-3 py-2 text-xs text-sky-950"
                           >
-                            <span className="font-medium">
+                            <span className="block break-words font-medium">
                               {order.productName || order.buyer}
                             </span>
                             <span className="mt-0.5 block text-sky-700/70">
@@ -830,7 +961,7 @@ export default function StreamBoard({ streamId }: { streamId: string }) {
             })()}
           </section>
 
-          <section className="rounded-2xl border border-zinc-200 bg-white p-4 sm:p-5">
+          <section className="hidden min-w-0 rounded-2xl border border-zinc-200 bg-white p-4 sm:p-5 lg:block">
             <div className="flex flex-wrap items-start justify-between gap-2">
               <div>
                 <h2 className="text-lg font-semibold">Breaks</h2>
@@ -859,9 +990,7 @@ export default function StreamBoard({ streamId }: { streamId: string }) {
                   <button
                     type="button"
                     onClick={() =>
-                      setViewRoundId(
-                        round.id === lastRound.id ? null : round.id,
-                      )
+                      selectRound(round.id === lastRound.id ? null : round.id)
                     }
                     className={`flex w-full items-center gap-3 rounded-xl px-3 py-3 text-left ${
                       round.id === activeRound.id
@@ -929,6 +1058,15 @@ export default function StreamBoard({ streamId }: { streamId: string }) {
               ))}
             </ul>
           </section>
+        </div>
+        <div className="order-2 lg:order-1">
+        <BreakStockPicker
+          streamId={stream.id}
+          roundId={activeRound.id}
+          costs={activeRound.costs}
+          live={live}
+        />
+        </div>
         </div>
       </div>
     </main>

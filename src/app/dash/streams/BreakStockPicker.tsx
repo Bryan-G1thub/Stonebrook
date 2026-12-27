@@ -99,14 +99,14 @@ export default function BreakStockPicker({
     database ? unitsOnHand(database.lots, barcode) : 0;
 
   return (
-    <section className="mt-4 rounded-2xl border border-zinc-200 bg-white p-4 sm:p-5">
+    <section className="mt-4 min-w-0 rounded-2xl border border-zinc-200 bg-white p-4 sm:p-5">
       <p className="text-xs font-medium tracking-[0.14em] text-zinc-400 uppercase">
         This break
       </p>
       <h2 className="mt-1 text-lg font-semibold tracking-tight">
         Pull from inventory
       </h2>
-      <p className="mt-2 text-sm leading-6 text-zinc-500">
+      <p className="mt-2 hidden text-sm leading-6 text-zinc-500 sm:block">
         Search stock by name, UPC, or SKU. Add or drag products onto the break.
         The streamer only counts what you put here.
       </p>
@@ -146,9 +146,9 @@ export default function BreakStockPicker({
             {onBreak.map((line) => (
               <li
                 key={line.id}
-                className="flex items-center gap-2 rounded-full bg-zinc-900 px-3 py-1.5 text-sm text-white"
+                className="flex max-w-full items-center gap-2 rounded-full bg-zinc-900 px-3 py-1.5 text-sm text-white"
               >
-                <span>{line.name}</span>
+                <span className="min-w-0 truncate">{line.name}</span>
                 <span className="text-xs text-white/50">
                   {onHand(line.barcode || "")} on hand
                 </span>
