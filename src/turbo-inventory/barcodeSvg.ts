@@ -158,19 +158,19 @@ const CODE128 = [
 ];
 
 function barsToSvg(bits: string, label: string) {
-  const module = 2;
+  const barWidth = 2;
   const quiet = 10;
   const height = 72;
-  const width = (bits.length + quiet * 2) * module;
-  let x = quiet * module;
+  const width = (bits.length + quiet * 2) * barWidth;
+  let x = quiet * barWidth;
   const rects: string[] = [];
   for (const bit of bits) {
     if (bit === "1") {
       rects.push(
-        `<rect x="${x}" y="0" width="${module}" height="${height}" fill="#111"/>`,
+        `<rect x="${x}" y="0" width="${barWidth}" height="${height}" fill="#111"/>`,
       );
     }
-    x += module;
+    x += barWidth;
   }
   const safe = label
     .replace(/&/g, "&amp;")
