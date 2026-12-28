@@ -41,6 +41,24 @@ function Streams() {
       const buckets = await listStreamBuckets();
       setStreams(buckets.active);
       setDeleted(buckets.deleted);
+      if (buckets.active.some((stream) => stream.status === "live")) {
+        // Lets a forgotten stream auto-end.
+        void user
+          .getIdToken()
+          .then((token) =>
+            fetch("/api/tiktok/poll", {
+              headers: { Authorization: `Bearer ${token}` },
+            }),
+          )
+          .then((res) => res.json() as Promise<{ ended?: boolean }>)
+          .then(async (data) => {
+            if (!data.ended) return;
+            const next = await listStreamBuckets();
+            setStreams(next.active);
+            setDeleted(next.deleted);
+          })
+          .catch(() => {});
+      }
     } catch (caught) {
       const code =
         typeof caught === "object" && caught && "code" in caught

@@ -62,6 +62,12 @@ export type StreamOrder = {
   giveaway?: boolean;
 };
 
+/** Packs entered ahead of time for a break that has no orders yet. */
+export type NextBreakDraft = {
+  breakNumber: number;
+  packs: { name: string; barcode: string | null; qty: number }[];
+};
+
 export type BreakStream = {
   id: string;
   name: string;
@@ -79,6 +85,15 @@ export type BreakStream = {
   rounds: Round[];
   orders: Record<string, StreamOrder>;
   manual: StreamOrder[];
+  /** When the stream doc was created (start may be backdated). */
+  createdAt?: number | null;
+  /** Last pack save, which keeps the idle timer going. */
+  activeAt?: number | null;
+  /** Restarts the idle timer (set on catch up). */
+  idleFrom?: number | null;
+  /** Ended by the idle timer. */
+  autoEnded?: boolean;
+  nextBreak?: NextBreakDraft | null;
 };
 
 export type RoundSummary = Round & {

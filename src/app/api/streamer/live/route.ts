@@ -6,6 +6,7 @@ import {
 } from "@/tiktok/streamer";
 
 export const runtime = "nodejs";
+export const maxDuration = 60;
 
 export async function GET(req: NextRequest) {
   try {
@@ -20,6 +21,12 @@ export async function GET(req: NextRequest) {
       req.headers.get("x-streamer-key");
     if (!streamerKeyOk(key)) {
       return NextResponse.json({ error: "unauthorized" }, { status: 401 });
+    }
+
+    const { adminConfigured } = await import("@/tiktok/admin");
+    if (adminConfigured()) {
+      const { settleIdleStream } = await import("@/tiktok/poll");
+      await settleIdleStream();
     }
 
     const hub = await getStreamerHub();

@@ -75,6 +75,8 @@ export function sellOneUnit(
   };
 }
 
+export const OFF_STREAM_CHANNEL = "Off-stream sale";
+
 export type RemoveResult =
   | {
       status: "removed";
@@ -94,10 +96,11 @@ export function removeUnits(
   note: string,
   soldAt: string,
   batchId: string,
+  sale?: { date: string },
 ): RemoveResult {
   const trimmed = note.trim();
   const qtyWanted = Math.max(0, Math.floor(qty));
-  if (!trimmed || qtyWanted <= 0) return { status: "missing" };
+  if ((!trimmed && !sale) || qtyWanted <= 0) return { status: "missing" };
 
   const code = storedBarcode(database, barcode);
   if (!code) return { status: "missing" };
@@ -119,19 +122,29 @@ export function removeUnits(
     const lot = bottomLot(lots, code);
     if (!lot) break;
     const unitCostCents = costOfNextUnit(lot);
-    const sale: Sale = {
+    const entry: Sale = {
       id: `${batchId}-${left}`,
       barcode: code,
       lotId: lot.id,
       unitCostCents,
-      stream: `Removed · ${trimmed}`,
-      channel: "Removed",
       soldAt,
-      kind: "remove",
-      note: trimmed,
       batchId,
+      ...(sale
+        ? {
+            stream: showLabel(sale.date, OFF_STREAM_CHANNEL),
+            showDate: sale.date,
+            channel: OFF_STREAM_CHANNEL,
+            kind: "show" as const,
+            ...(trimmed ? { note: trimmed } : {}),
+          }
+        : {
+            stream: `Removed · ${trimmed}`,
+            channel: "Removed",
+            kind: "remove" as const,
+            note: trimmed,
+          }),
     };
-    sales = [sale, ...sales];
+    sales = [entry, ...sales];
     lots = lots.map((entry) =>
       entry.id === lot.id ? { ...entry, remaining: entry.remaining - 1 } : entry,
     );
@@ -174,7 +187,7 @@ export function undoSale(database: InventoryDatabase, saleId: string): Inventory
   if (!sale) return database;
 
   const batch =
-    sale.kind === "remove" && sale.batchId
+    sale.kind !== "break" && sale.batchId
       ? database.sales.filter((entry) => entry.batchId === sale.batchId)
       : [sale];
   const ids = new Set(batch.map((entry) => entry.id));

@@ -2,6 +2,7 @@ import {
   PRESET_COSTS,
   type BreakStream,
   type CostLine,
+  type NextBreakDraft,
   type Round,
   type StreamOrder,
 } from "./streamTypes";
@@ -277,6 +278,25 @@ function parseSkuMap(raw: unknown): Record<string, string> | undefined {
   return next;
 }
 
+function parseNextBreak(raw: unknown): NextBreakDraft | null {
+  if (!raw || typeof raw !== "object") return null;
+  const data = raw as Record<string, unknown>;
+  const breakNumber = Number(data.breakNumber);
+  if (!Number.isInteger(breakNumber) || breakNumber < 1) return null;
+  const packs = (Array.isArray(data.packs) ? data.packs : [])
+    .filter(
+      (pack): pack is Record<string, unknown> =>
+        !!pack && typeof pack === "object",
+    )
+    .map((pack) => ({
+      name: typeof pack.name === "string" ? pack.name : "",
+      barcode: typeof pack.barcode === "string" && pack.barcode ? pack.barcode : null,
+      qty: Math.max(0, Math.floor(Number(pack.qty) || 0)),
+    }))
+    .filter((pack) => pack.name || pack.barcode);
+  return { breakNumber, packs };
+}
+
 export function parseStream(
   id: string,
   data: Record<string, unknown>,
@@ -334,6 +354,11 @@ export function parseStream(
     })),
     orders,
     manual,
+    createdAt: data.createdAt == null ? null : asMillis(data.createdAt),
+    activeAt: data.activeAt == null ? null : asMillis(data.activeAt),
+    idleFrom: data.idleFrom == null ? null : asMillis(data.idleFrom),
+    autoEnded: !!data.autoEnded,
+    nextBreak: parseNextBreak(data.nextBreak),
   };
 }
 

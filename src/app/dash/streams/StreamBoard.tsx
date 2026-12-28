@@ -28,6 +28,7 @@ import {
   downloadSpinsCsv,
 } from "@/dash/exportSpins";
 import { SPINS_PER_BREAK } from "@/dash/orderKind";
+import { STREAM_IDLE_MINUTES } from "@/dash/streamIdle";
 import { type BreakStream } from "@/dash/streamTypes";
 import BreakStockPicker from "./BreakStockPicker";
 
@@ -258,7 +259,12 @@ export default function StreamBoard({ streamId }: { streamId: string }) {
               {stream.name}
             </h1>
             <p className="mt-1 text-sm text-zinc-500">
-              {live ? "Live" : "Ended"} · fee {summary.feePct}%
+              {live
+                ? `Live · ends after ${STREAM_IDLE_MINUTES} min idle`
+                : stream.autoEnded
+                  ? `Auto-ended after ${STREAM_IDLE_MINUTES} min idle`
+                  : "Ended"}{" "}
+              · fee {summary.feePct}%
               {tiktok
                 ? ` · TikTok ${tiktok.connected ? tiktok.lastPollMsg : "not connected"}`
                 : ""}

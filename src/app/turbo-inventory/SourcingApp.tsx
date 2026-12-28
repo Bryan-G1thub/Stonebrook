@@ -13,14 +13,13 @@ import {
   unitsOnHand,
 } from "@/turbo-inventory/stack";
 import { barcodesMatch, normalizeBarcode } from "@/turbo-inventory/barcode";
-import { removeUnits, sellOneUnit, showLabel, undoSale } from "@/turbo-inventory/sell";
+import { OFF_STREAM_CHANNEL, removeUnits, sellOneUnit, undoSale } from "@/turbo-inventory/sell";
 import {
   cacheDatabaseLocally,
   generateId,
   migrateSharedInventory,
   hasInventory,
   parseDatabase,
-  rememberChannel,
   sharedStockRef,
   transactDatabase,
   upsertProduct,
@@ -76,8 +75,8 @@ type Step =
   | "scan"
   | "details"
   | "no-barcode"
-  | "sell-setup"
-  | "sell";
+  | "sell"
+  | "sell-scan";
 
 type SessionScan = {
   id: string;
@@ -102,9 +101,7 @@ export default function SourcingApp() {
   const [barcode, setBarcode] = useState("");
   const [stockQuery, setStockQuery] = useState("");
   const [notice, setNotice] = useState<string | null>(null);
-  const [showDate, setShowDate] = useState(todayInputValue);
-  const [channelDraft, setChannelDraft] = useState("");
-  const [activeShow, setActiveShow] = useState<{ date: string; channel: string } | null>(null);
+  const [lastSold, setLastSold] = useState<{ batchId: string; text: string } | null>(null);
   const [sessionScans, setSessionScans] = useState<SessionScan[]>([]);
   const [confirmScan, setConfirmScan] = useState<SessionScan | null>(null);
   const [printItem, setPrintItem] = useState<{
@@ -403,27 +400,54 @@ export default function SourcingApp() {
 
   const openSell = () => {
     setNotice(null);
-    setShowDate(todayInputValue());
-    setChannelDraft(database.channels[0] ?? "");
-    setStep("sell-setup");
-  };
-
-  const startScanning = () => {
-    const channel = channelDraft.trim();
-    if (!showDate || !channel) return;
-    update((current) => ({
-      ...current,
-      channels: rememberChannel(current.channels, channel),
-    }));
-    setActiveShow({ date: showDate, channel });
+    setLastSold(null);
     setSessionScans([]);
     setConfirmScan(null);
     setStep("sell");
   };
 
-  const handleSellScan = (raw: string) => {
-    if (!activeShow) return;
+  const sellFromStock = (code: string, qty: number, note: string) => {
+    const soldAt = new Date().toISOString();
+    const batchId = generateId();
+    const sale = { date: todayInputValue() };
+    const result = removeUnits(databaseRef.current, code, qty, note, soldAt, batchId, sale);
+    if (result.status !== "removed") {
+      return result.status === "short"
+        ? `Only ${result.onHand} on hand.`
+        : "Couldn't sell that stock.";
+    }
+    databaseRef.current = result.database;
+    setDatabase(result.database);
+    void transactDatabase((current) => {
+      const again = removeUnits(current, code, qty, note, soldAt, batchId, sale);
+      return again.status === "removed" ? again.database : current;
+    })
+      .then((next) => {
+        databaseRef.current = next;
+        setDatabase(next);
+        if (!next.sales.some((entry) => entry.batchId === batchId)) {
+          setLastSold(null);
+        }
+      })
+      .catch(() => setLoadError("Couldn't save inventory."));
+    setLastSold({
+      batchId,
+      text: `Sold ${result.removed} × ${result.name} · ${result.remaining} left`,
+    });
+    return null;
+  };
 
+  const undoLastSold = () => {
+    if (!lastSold) return;
+    const entry = databaseRef.current.sales.find(
+      (item) => item.batchId === lastSold.batchId,
+    );
+    if (entry) update((current) => undoSale(current, entry.id));
+    setLastSold(null);
+  };
+
+  const handleSellScan = (raw: string) => {
+    const activeShow = { date: todayInputValue(), channel: OFF_STREAM_CHANNEL };
     const code = normalizeBarcode(raw);
     const id = generateId();
     const soldAt = new Date().toISOString();
@@ -515,29 +539,41 @@ export default function SourcingApp() {
     );
   }
 
-  if (step === "sell-setup") {
-    const channel = channelDraft.trim();
+  if (step === "sell") {
     return (
-      <SellSetup
-        date={showDate}
-        channel={channelDraft}
-        savedChannels={database.channels}
-        canStart={Boolean(showDate && channel)}
-        onDate={setShowDate}
-        onChannel={setChannelDraft}
-        onStart={startScanning}
-        onClose={() => setStep("list")}
+      <SellStock
+        products={productsOnHand
+          .map((product) => ({
+            barcode: product.barcode,
+            name: product.name,
+            sku: product.sku,
+            imageUrl: product.imageUrl,
+            onHand: unitsOnHand(product.lots),
+          }))
+          .filter((product) => product.onHand > 0)}
+        lastSold={lastSold?.text ?? null}
+        onSell={sellFromStock}
+        onUndo={undoLastSold}
+        onScan={() => {
+          setLastSold(null);
+          setConfirmScan(null);
+          setStep("sell-scan");
+        }}
+        onClose={() => {
+          if (lastSold) setNotice(lastSold.text);
+          setStep("list");
+        }}
       />
     );
   }
 
-  if (step === "sell" && activeShow) {
+  if (step === "sell-scan") {
     return (
       <Scanner
         continuous
         hardwareFirst
-        title={showLabel(activeShow.date, activeShow.channel)}
-        onClose={() => setStep("list")}
+        title="Scan to sell"
+        onClose={() => setStep("sell")}
         onScan={(code) => {
           // Next gun scan dismisses the confirm and sells the new code.
           if (confirmScan) setConfirmScan(null);
@@ -546,10 +582,10 @@ export default function SourcingApp() {
         header={
           <button
             type="button"
-            onClick={() => setStep("sell-setup")}
+            onClick={() => setStep("sell")}
             className="px-4 pt-1 pb-3 text-left text-base text-white/70"
           >
-            Change date or channel
+            Pick from stock list
           </button>
         }
         paused={false}
@@ -1456,7 +1492,7 @@ function ProductStack({
                 onClick={() => {
                   setRemoving(true);
                   setRemoveQty("1");
-                  setRemoveNote("");
+                  setRemoveNote("Sold elsewhere");
                   setRemoveError("");
                 }}
                 className="text-xs font-medium text-red-600/80 underline"
@@ -1693,95 +1729,176 @@ function GrowingTextarea({
   );
 }
 
-function SellSetup({
-  date,
-  channel,
-  savedChannels,
-  canStart,
-  onDate,
-  onChannel,
-  onStart,
+type SellProduct = {
+  barcode: string;
+  name: string;
+  sku: string | null;
+  imageUrl: string | null;
+  onHand: number;
+};
+
+function SellStock({
+  products,
+  lastSold,
+  onSell,
+  onUndo,
+  onScan,
   onClose,
 }: {
-  date: string;
-  channel: string;
-  savedChannels: string[];
-  canStart: boolean;
-  onDate: (value: string) => void;
-  onChannel: (value: string) => void;
-  onStart: () => void;
+  products: SellProduct[];
+  lastSold: string | null;
+  onSell: (barcode: string, qty: number, note: string) => string | null;
+  onUndo: () => void;
+  onScan: () => void;
   onClose: () => void;
 }) {
+  const [query, setQuery] = useState("");
+  const [picked, setPicked] = useState<string | null>(null);
+  const [qty, setQty] = useState("1");
+  const [note, setNote] = useState("");
+  const [error, setError] = useState("");
+  const matches = products.filter((product) => looseInventoryMatch(product, query));
+
+  const pick = (barcode: string) => {
+    setPicked(picked === barcode ? null : barcode);
+    setQty("1");
+    setNote("");
+    setError("");
+  };
+
   return (
-    <main className="min-h-screen bg-zinc-50 text-zinc-900">
-      <form
-        className="mx-auto flex min-h-dvh max-w-lg flex-col px-4 pt-[max(1.5rem,env(safe-area-inset-top))] pb-[max(1.5rem,env(safe-area-inset-bottom))]"
-        onSubmit={(event) => {
-          event.preventDefault();
-          if (canStart) onStart();
-        }}
-      >
+    <main className="min-h-dvh bg-zinc-50 text-zinc-900">
+      <div className="mx-auto max-w-lg px-4 pt-[max(1.5rem,env(safe-area-inset-top))] pb-[max(1.5rem,env(safe-area-inset-bottom))]">
         <div className="flex items-center justify-between">
           <h1 className="text-xl font-semibold">Sell</h1>
           <button type="button" onClick={onClose} className="rounded-lg px-3 py-2 text-base text-zinc-500">
-            Cancel
+            Done
           </button>
         </div>
-        <p className="mt-2 text-sm text-zinc-500">
-          Set the show first. Then each UPC gun (or camera) scan sells one unit
-          from the bottom of the stack.
+        <p className="mt-1 text-sm text-zinc-500">
+          Pick what you sold and it comes off stock.
         </p>
 
-        <label className="mt-8 block text-sm text-zinc-500" htmlFor="show-date">
-          Date
-        </label>
-        <input
-          id="show-date"
-          type="date"
-          required
-          value={date}
-          onChange={(event) => onDate(event.target.value)}
-          className="mt-1 w-full rounded-xl border border-zinc-300 bg-white px-3 py-3 text-lg outline-none focus:border-zinc-900"
-        />
-
-        <label className="mt-5 block text-sm text-zinc-500" htmlFor="show-channel">
-          Channel
-        </label>
-        <input
-          id="show-channel"
-          value={channel}
-          autoFocus
-          placeholder="Tiktok second channel"
-          onChange={(event) => onChannel(event.target.value)}
-          className="mt-1 w-full rounded-xl border border-zinc-300 bg-white px-3 py-3 text-lg outline-none focus:border-zinc-900"
-        />
-        {savedChannels.length > 0 && (
-          <div className="mt-3 flex flex-wrap gap-2">
-            {savedChannels.map((saved) => (
-              <button
-                key={saved}
-                type="button"
-                onClick={() => onChannel(saved)}
-                className={`rounded-full border px-4 py-2.5 text-sm ${
-                  saved.toLowerCase() === channel.trim().toLowerCase()
-                    ? "border-zinc-900 bg-zinc-900 text-white"
-                    : "border-zinc-300 bg-white"
-                }`}
-              >
-                {saved}
-              </button>
-            ))}
+        {lastSold ? (
+          <div role="status" className="mt-4 flex items-center justify-between gap-3 rounded-xl bg-emerald-50 px-4 py-3 text-sm text-emerald-900">
+            <span className="min-w-0">{lastSold}</span>
+            <button type="button" onClick={onUndo} className="shrink-0 px-2 py-1 font-medium underline">
+              Undo
+            </button>
           </div>
-        )}
+        ) : null}
 
-        <button
-          type="submit"
-          disabled={!canStart}
-          className="mt-auto rounded-2xl bg-zinc-900 py-4 text-base font-medium text-white disabled:bg-zinc-300"
-        >
-          Start scanning
-        </button>
-      </form>
+        <div className="mt-4 flex gap-2">
+          <input
+            type="search"
+            aria-label="Search stock to sell"
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            placeholder="Search name, SKU, or barcode"
+            autoCapitalize="off"
+            autoCorrect="off"
+            spellCheck={false}
+            className="min-w-0 flex-1 rounded-xl border border-zinc-300 bg-white px-3 py-3 text-base outline-none focus:border-zinc-900"
+          />
+          <button
+            type="button"
+            onClick={onScan}
+            className="shrink-0 rounded-xl border border-zinc-300 bg-white px-4 text-sm font-medium"
+          >
+            Scan
+          </button>
+        </div>
+
+        {matches.length === 0 ? (
+          <p className="mt-10 text-center text-sm text-zinc-500">
+            {products.length === 0 ? "Nothing on hand to sell." : "No stock matches."}
+          </p>
+        ) : (
+          <ul className="mt-4 space-y-2">
+            {matches.map((product) => {
+              const open = picked === product.barcode;
+              return (
+                <li key={product.barcode} className="rounded-2xl border border-zinc-200 bg-white">
+                  <button
+                    type="button"
+                    aria-expanded={open}
+                    onClick={() => pick(product.barcode)}
+                    className="flex w-full items-center gap-3 p-3 text-left"
+                  >
+                    <span className="flex size-12 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-zinc-50">
+                      {product.imageUrl ? (
+                        // eslint-disable-next-line @next/next/no-img-element
+                        <img src={product.imageUrl} alt="" className="size-full object-contain" />
+                      ) : null}
+                    </span>
+                    <span className="min-w-0 flex-1">
+                      <span className="block text-sm font-medium leading-snug">{product.name}</span>
+                      <span className="mt-0.5 block text-xs text-zinc-500 tabular-nums">
+                        {product.onHand} on hand
+                      </span>
+                    </span>
+                  </button>
+                  {open ? (
+                    <form
+                      className="space-y-3 border-t border-zinc-100 p-3"
+                      onSubmit={(event) => {
+                        event.preventDefault();
+                        const count = parseQuantity(qty);
+                        if (count == null) {
+                          setError("Enter how many you sold.");
+                          return;
+                        }
+                        if (count > product.onHand) {
+                          setError(`Only ${product.onHand} on hand.`);
+                          return;
+                        }
+                        const failed = onSell(product.barcode, count, note);
+                        if (failed) {
+                          setError(failed);
+                          return;
+                        }
+                        setPicked(null);
+                        setQuery("");
+                      }}
+                    >
+                      <div className="grid grid-cols-[6rem_1fr] gap-2">
+                        <label className="block text-xs text-zinc-500">
+                          Quantity
+                          <input
+                            value={qty}
+                            inputMode="numeric"
+                            onChange={(event) => {
+                              setQty(event.target.value);
+                              setError("");
+                            }}
+                            className="mt-1 w-full rounded-lg border border-zinc-300 bg-white px-2 py-2 text-base text-zinc-900"
+                          />
+                        </label>
+                        <label className="block text-xs text-zinc-500">
+                          Note (optional)
+                          <input
+                            value={note}
+                            onChange={(event) => setNote(event.target.value)}
+                            placeholder="eBay, in person…"
+                            className="mt-1 w-full rounded-lg border border-zinc-300 bg-white px-2 py-2 text-base text-zinc-900"
+                          />
+                        </label>
+                      </div>
+                      {error ? <p className="text-xs text-red-600">{error}</p> : null}
+                      <button
+                        type="submit"
+                        className="w-full rounded-xl bg-sky-900 py-3 text-sm font-medium text-white"
+                      >
+                        Sell and remove from stock
+                      </button>
+                    </form>
+                  ) : null}
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </div>
     </main>
   );
 }

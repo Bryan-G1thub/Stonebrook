@@ -430,6 +430,7 @@ export async function endStream(streamId: string) {
   await updateDoc(streamRef(streamId), {
     end,
     status: "ended",
+    nextBreak: null,
     updatedAt: serverTimestamp(),
   });
   await setDoc(
@@ -452,6 +453,7 @@ export async function setStreamStart(streamId: string, startedAt: number) {
   const start = Math.min(startedAt, now);
   await updateDoc(streamRef(streamId), {
     start,
+    idleFrom: now,
     updatedAt: serverTimestamp(),
   });
   return start;

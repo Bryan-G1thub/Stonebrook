@@ -1,5 +1,15 @@
 import { FieldValue } from "firebase-admin/firestore";
 import { breakLabel } from "@/dash/breakNumber";
+import {
+  draftFromPacks,
+  draftQty,
+  highestBreak,
+  lineupSource,
+  nextBreakId,
+  packsForRound,
+  parseNextBreakId,
+  upcomingBreak,
+} from "@/dash/nextBreak";
 import { SPINS_PER_BREAK } from "@/dash/orderKind";
 import { normalizePackSkus } from "@/dash/packSkuMap";
 import { summarizeStream } from "@/dash/streamCalc";
@@ -11,9 +21,9 @@ import {
 } from "@/dash/streamParse";
 import { type BreakStream, type CostLine } from "@/dash/streamTypes";
 import { turboWorkspaceId } from "@/dash/workspace";
-import { applyRoundPacks, type BreakPull } from "@/turbo-inventory/breakStock";
 import { inventoryPayload, parseDatabase } from "@/turbo-inventory/parse";
 import { adminConfigured, adminDb } from "./admin";
+import { applyBreakPacks } from "./breakPacks";
 import { findLiveStream, listRecentStreams } from "./store";
 
 export function streamerKeyOk(key: string | null | undefined) {
@@ -28,14 +38,6 @@ export function streamerKeyConfigured() {
 
 function packKey(line: CostLine) {
   return line.id;
-}
-
-function stampLegacyBarcodes(costs: CostLine[], packSkus: Record<string, string>) {
-  return costs.map((line) => {
-    if (!line.preset || line.barcode) return line;
-    const mapped = (packSkus[line.name] || "").trim();
-    return mapped ? { ...line, barcode: mapped } : line;
-  });
 }
 
 const STREAMER_TZ = "America/New_York";
@@ -132,18 +134,45 @@ export function toStreamerView(stream: BreakStream) {
         packs,
         duplicate: !!round.duplicate,
         duplicateNote: round.duplicateNote || null,
+        upcoming: false,
       };
     });
   const ripped = rippedFromBreaks(breaks);
+  const numbered = summary.rounds.filter((round) => round.breakNumber != null);
+  const running = numbered.length > 0 ? numbered : summary.rounds;
+  const liveBreakId =
+    stream.status === "live" && running.length > 0
+      ? running[running.length - 1].id
+      : null;
+  const breakCount = breaks.filter((round) => round.breakNumber != null).length;
+  const next = upcomingBreak(stream, summary.rounds);
+  if (next) {
+    breaks.push({
+      id: nextBreakId(next.breakNumber),
+      label: breakLabel(next.breakNumber),
+      breakNumber: next.breakNumber,
+      sales: 0,
+      spins: 0,
+      packs: next.lines.map((line) => ({
+        key: packKey(line),
+        name: line.name,
+        qty: draftQty(next.draft, line),
+      })),
+      duplicate: false,
+      duplicateNote: null,
+      upcoming: true,
+    });
+  }
   return {
     streamId: stream.id,
+    liveBreakId,
     name: stream.name,
     status: stream.status,
     start: stream.start,
     end: stream.end,
     salesTotal: summary.totals.rev,
     spinsTotal: breaks.reduce((sum, round) => sum + round.spins, 0),
-    breakCount: breaks.filter((round) => round.breakNumber != null).length,
+    breakCount,
     packsRipped: ripped.reduce((sum, pack) => sum + pack.qty, 0),
     ripped,
     spinsPerBreak: SPINS_PER_BREAK,
@@ -235,139 +264,51 @@ export async function setLiveBreakPacks(
       throw new Error("No live stream");
     }
 
-    const inventory = parseDatabase(stockSnap.data());
-    const packSkus = normalizePackSkus(metaSnap.data()?.packSkus);
-    const round = live.rounds.find((entry) => entry.id === roundId);
-    if (!round) throw new Error("Break not found");
-    // #region agent log
-    fetch("http://127.0.0.1:7272/ingest/fa613cc3-6161-43d2-aa4a-8a2dbaf5b5b1", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "X-Debug-Session-Id": "568b64",
-      },
-      body: JSON.stringify({
-        sessionId: "568b64",
-        hypothesisId: "A,E",
-        location: "streamer.ts:setLiveBreakPacks",
-        message: "save read round applied state",
-        data: {
-          roundId,
-          breakNumber: round.breakNumber ?? null,
-          inventoryApplied: round.inventoryApplied ?? null,
-          inventorySkus: round.inventorySkus ?? null,
-          packs,
-          costQty: (round.costs || [])
-            .filter((line) => line.preset)
-            .map((line) => ({
-              name: line.name,
-              qty: line.qty ?? 0,
-              barcode: line.barcode ?? null,
-              amount: line.amount,
-            })),
-        },
-        timestamp: Date.now(),
-      }),
-    }).catch(() => {});
-    // #endregion
+    const activeAt = Date.now();
+    let nextBreak = live.nextBreak ?? null;
+    let round = live.rounds.find((entry) => entry.id === roundId);
+    let counts = packs;
 
-    const stamped = stampLegacyBarcodes(
-      ensurePresetCostLines(round.costs),
-      packSkus,
-    );
-    const countLines = streamerCountLines(stamped);
-    const pulls: BreakPull[] = [];
-    const lastUnmapped: {
-      presetName: string;
-      qty: number;
-      streamId: string;
-      roundId: string;
-      at: string;
-    }[] = [];
-    const soldAt = new Date().toISOString();
-
-    for (const line of countLines) {
-      const key = packKey(line);
-      const qty = Math.max(
-        0,
-        Math.floor(
-          Number(packs[key] ?? packs[line.barcode || ""] ?? packs[line.name] ?? line.qty) ||
-            0,
-        ),
+    const upcoming = parseNextBreakId(roundId);
+    if (!round && upcoming != null) {
+      const source =
+        live.rounds.find((entry) => entry.costs.some((line) => line.id in packs)) ||
+        lineupSource(live.rounds);
+      const draft = draftFromPacks(
+        upcoming,
+        source ? streamerCountLines(source.costs) : [],
+        packs,
       );
-      if (line.barcode) {
-        pulls.push({ barcode: line.barcode, name: line.name, qty });
-      } else if (qty > 0) {
-        lastUnmapped.push({
-          presetName: line.name,
-          qty,
-          streamId: live.id,
-          roundId,
-          at: soldAt,
-        });
+      round = live.rounds.find((entry) => entry.breakNumber === upcoming);
+      if (round) {
+        // The break got its first order while packs were being entered.
+        counts = packsForRound(draft, round);
+      } else {
+        const latest = highestBreak(live.rounds)?.breakNumber;
+        if (latest == null || upcoming !== latest + 1) {
+          throw new Error("Break not found");
+        }
+        tx.set(
+          streamRef,
+          { nextBreak: draft, activeAt, updatedAt: FieldValue.serverTimestamp() },
+          { merge: true },
+        );
+        return { ...live, nextBreak: draft, activeAt };
       }
     }
+    if (!round) throw new Error("Break not found");
+    if (nextBreak && nextBreak.breakNumber === round.breakNumber) nextBreak = null;
 
-    const label =
-      round.breakNumber != null ? breakLabel(round.breakNumber) : round.name;
-    const applied = applyRoundPacks(inventory, {
-      streamId: live.id,
-      streamName: live.name,
-      roundId,
-      breakLabel: label,
-      pulls,
-      inventoryApplied: round.inventoryApplied,
-      inventorySkus: round.inventorySkus,
-      soldAt,
-    });
-
-    const rounds = live.rounds.map((entry) => {
-      if (entry.id !== roundId) return entry;
-      let costs = stampLegacyBarcodes(
-        ensurePresetCostLines(entry.costs),
-        packSkus,
-      );
-      costs = costs.filter(
-        (line) => !(line.name === "Break cost" && !line.preset),
-      );
-      costs = costs.map((line) => {
-        if (!line.preset) return line;
-        const key = packKey(line);
-        const qty = Math.max(
-          0,
-          Math.floor(
-            Number(
-              packs[key] ?? packs[line.barcode || ""] ?? packs[line.name] ?? line.qty,
-            ) || 0,
-          ),
-        );
-        const cost = line.barcode
-          ? applied.lineCosts[line.barcode]
-          : undefined;
-        if (cost?.mapped) {
-          return {
-            ...line,
-            qty,
-            unitPrice: 0,
-            fifo: true,
-            fifoCostCents: cost.fifoCostCents,
-            amount: Math.round(cost.fifoCostCents) / 100,
-          };
-        }
-        return {
-          ...line,
-          qty,
-          fifo: false,
-          amount: line.amount,
-        };
-      });
-      return {
-        ...entry,
-        costs,
-        inventoryApplied: applied.inventoryApplied,
-        inventorySkus: applied.inventorySkus,
-      };
-    });
+    const applied = applyBreakPacks(
+      live,
+      round,
+      counts,
+      parseDatabase(stockSnap.data()),
+      normalizePackSkus(metaSnap.data()?.packSkus),
+    );
+    const rounds = live.rounds.map((entry) =>
+      entry.id === applied.round.id ? applied.round : entry,
+    );
 
     tx.set(
       stockRef,
@@ -381,6 +322,8 @@ export async function setLiveBreakPacks(
       streamRef,
       {
         rounds,
+        nextBreak,
+        activeAt,
         updatedAt: FieldValue.serverTimestamp(),
       },
       { merge: true },
@@ -388,13 +331,13 @@ export async function setLiveBreakPacks(
     tx.set(
       metaRef,
       {
-        lastUnmapped: [...applied.lastUnmapped, ...lastUnmapped],
+        lastUnmapped: applied.lastUnmapped,
         updatedAt: FieldValue.serverTimestamp(),
       },
       { merge: true },
     );
 
-    return { ...live, rounds };
+    return { ...live, rounds, nextBreak, activeAt };
   });
 
   return toStreamerView(nextStream);

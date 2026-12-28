@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { money } from "@/dash/streamCalc";
 
@@ -15,12 +15,14 @@ type BreakRow = {
   packs: PackRow[];
   duplicate: boolean;
   duplicateNote: string | null;
+  upcoming?: boolean;
 };
 
 type RippedRow = { name: string; qty: number };
 
 type StreamView = {
   streamId: string;
+  liveBreakId?: string | null;
   name: string;
   status: string;
   start: number;
@@ -101,6 +103,7 @@ export default function StreamerHome() {
     {},
   );
   const [savingId, setSavingId] = useState<string | null>(null);
+  const upcomingRef = useRef<BreakRow | null>(null);
 
   const refresh = useCallback(async () => {
     if (!key) {
@@ -130,14 +133,27 @@ export default function StreamerHome() {
       setWeek(data.week || null);
       setPast(data.past || []);
       if (data.stream) {
+        const before = upcomingRef.current;
+        upcomingRef.current =
+          data.stream.breaks.find((row) => row.upcoming) || null;
         setDrafts((prev) => {
           const next = { ...prev };
           for (const row of data.stream!.breaks) {
             const packDraft = { ...(next[row.id] || {}) };
+            // Carry unsaved counts over when the up-next break goes live.
+            const carried =
+              before && !row.upcoming && row.breakNumber === before.breakNumber
+                ? prev[before.id]
+                : undefined;
             for (const pack of row.packs) {
               const packKey = pack.key || pack.name;
               if (packDraft[packKey] == null) {
-                packDraft[packKey] = pack.qty > 0 ? String(pack.qty) : "";
+                const source = carried
+                  ? before!.packs.find((item) => item.name === pack.name)
+                  : undefined;
+                const typed = source ? carried![source.key || source.name] : undefined;
+                packDraft[packKey] =
+                  typed || (pack.qty > 0 ? String(pack.qty) : "");
               }
             }
             next[row.id] = packDraft;
@@ -202,14 +218,28 @@ export default function StreamerHome() {
       if (data.stream) {
         setStream(data.stream);
         setLive(true);
-        const row = data.stream.breaks.find((b) => b.id === roundId);
-        if (row) {
-          const packDraft: Record<string, string> = {};
-          for (const pack of row.packs) {
-            packDraft[pack.key || pack.name] = pack.qty > 0 ? String(pack.qty) : "";
+        upcomingRef.current =
+          data.stream.breaks.find((b) => b.upcoming) || null;
+        const saved =
+          data.stream.breaks.find((b) => b.id === roundId) ||
+          (row?.upcoming
+            ? data.stream.breaks.find((b) => b.breakNumber === row.breakNumber)
+            : undefined);
+        setDrafts((prev) => {
+          const next = { ...prev };
+          for (const item of data.stream!.breaks) {
+            const packDraft: Record<string, string> =
+              item.id === saved?.id ? {} : { ...(next[item.id] || {}) };
+            for (const pack of item.packs) {
+              const packKey = pack.key || pack.name;
+              if (packDraft[packKey] == null) {
+                packDraft[packKey] = pack.qty > 0 ? String(pack.qty) : "";
+              }
+            }
+            next[item.id] = packDraft;
           }
-          setDrafts((prev) => ({ ...prev, [roundId]: packDraft }));
-        }
+          return next;
+        });
       }
     } catch {
       setError("Save failed.");
@@ -296,36 +326,63 @@ export default function StreamerHome() {
                   Waiting for break # orders…
                 </li>
               ) : (
-                stream.breaks.map((row) => (
+                stream.breaks.map((row) => {
+                  const current = live === true && row.id === stream.liveBreakId;
+                  return (
                   <li
                     key={row.id}
+                    aria-current={current ? "true" : undefined}
                     className={`rounded-2xl border p-4 ${
-                      row.duplicate
-                        ? "border-amber-700/80 bg-amber-950/40"
-                        : "border-zinc-800 bg-zinc-900/80"
+                      current
+                        ? "border-white bg-white text-zinc-950 shadow-[0_0_28px_rgba(255,255,255,0.55)]"
+                        : row.upcoming
+                          ? "border-dashed border-zinc-600 bg-zinc-950"
+                          : row.duplicate
+                            ? "border-amber-700/80 bg-amber-950/40"
+                            : "border-zinc-800 bg-zinc-900/80"
                     }`}
                   >
                     <div className="flex items-start justify-between gap-3">
                       <div>
+                        {current ? (
+                          <p className="mb-1 inline-flex items-center gap-1.5 rounded-full bg-emerald-600 px-2.5 py-0.5 text-[11px] font-semibold tracking-wide text-white uppercase">
+                            <span className="size-1.5 animate-pulse rounded-full bg-white" />
+                            Live now
+                          </p>
+                        ) : row.upcoming ? (
+                          <p className="mb-1 inline-flex rounded-full bg-zinc-800 px-2.5 py-0.5 text-[11px] font-semibold tracking-wide text-zinc-200 uppercase">
+                            Up next
+                          </p>
+                        ) : null}
                         <p className="text-2xl font-semibold tabular-nums tracking-tight">
                           {row.label}
                         </p>
-                        <p className="mt-1 text-sm text-zinc-400">
-                          {row.spins}/{stream.spinsPerBreak} spins
+                        <p className={`mt-1 text-sm ${current ? "text-zinc-600" : "text-zinc-400"}`}>
+                          {row.upcoming
+                            ? "Waiting for orders. Packs count once this break starts."
+                            : `${row.spins}/${stream.spinsPerBreak} spins`}
                         </p>
                       </div>
-                      <div className="text-right">
-                        <p className="text-[11px] tracking-wide text-zinc-500 uppercase">
-                          Sales
-                        </p>
-                        <p className="text-xl font-semibold tabular-nums">
-                          {money(row.sales)}
-                        </p>
-                      </div>
+                      {row.upcoming ? null : (
+                        <div className="text-right">
+                          <p className="text-[11px] tracking-wide text-zinc-500 uppercase">
+                            Sales
+                          </p>
+                          <p className="text-xl font-semibold tabular-nums">
+                            {money(row.sales)}
+                          </p>
+                        </div>
+                      )}
                     </div>
 
                     {row.duplicate && (
-                      <p className="mt-3 rounded-xl bg-amber-900/50 px-3 py-2 text-sm text-amber-100">
+                      <p
+                        className={`mt-3 rounded-xl px-3 py-2 text-sm ${
+                          current
+                            ? "bg-amber-100 text-amber-900"
+                            : "bg-amber-900/50 text-amber-100"
+                        }`}
+                      >
                         {row.duplicateNote ||
                           "This break # looks duplicated — check with the team."}
                       </p>
@@ -345,7 +402,9 @@ export default function StreamerHome() {
                           return (
                             <label
                               key={packKey}
-                              className="flex items-center gap-3 text-sm text-zinc-300"
+                              className={`flex items-center gap-3 text-sm ${
+                                current ? "text-zinc-800" : "text-zinc-300"
+                              }`}
                             >
                               <span className="min-w-0 flex-1 leading-snug">
                                 {pack.name}
@@ -363,7 +422,11 @@ export default function StreamerHome() {
                                   }))
                                 }
                                 placeholder="0"
-                                className="w-20 rounded-xl border border-zinc-700 bg-zinc-950 px-3 py-2 text-right text-base tabular-nums text-zinc-50 outline-none focus:border-zinc-400"
+                                className={`w-20 rounded-xl border px-3 py-2 text-right text-base tabular-nums outline-none ${
+                                  current
+                                    ? "border-zinc-300 bg-zinc-50 text-zinc-950 focus:border-zinc-900"
+                                    : "border-zinc-700 bg-zinc-950 text-zinc-50 focus:border-zinc-400"
+                                }`}
                               />
                             </label>
                           );
@@ -374,14 +437,19 @@ export default function StreamerHome() {
                           type="button"
                           disabled={savingId === row.id}
                           onClick={() => void savePacks(row.id)}
-                          className="mt-2 w-full rounded-xl bg-zinc-100 py-3 text-sm font-medium text-zinc-900 disabled:opacity-50"
+                          className={`mt-2 w-full rounded-xl py-3 text-sm font-medium disabled:opacity-50 ${
+                            current
+                              ? "bg-zinc-950 text-white"
+                              : "bg-zinc-100 text-zinc-900"
+                          }`}
                         >
                           {savingId === row.id ? "Saving…" : "Save packs"}
                         </button>
                       )}
                     </div>
                   </li>
-                ))
+                  );
+                })
               )}
             </ul>
           </>

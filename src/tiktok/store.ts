@@ -2,12 +2,18 @@ import {
   FieldValue,
   type QueryDocumentSnapshot,
 } from "firebase-admin/firestore";
+import { highestBreak, packsForRound } from "@/dash/nextBreak";
+import { normalizePackSkus } from "@/dash/packSkuMap";
 import { summarizeStream } from "@/dash/streamCalc";
+import { streamIdleEnd } from "@/dash/streamIdle";
 import type { BreakStream } from "@/dash/streamTypes";
-import { parseStream } from "@/dash/streamParse";
+import { parseStream, streamerCountLines } from "@/dash/streamParse";
 import { turboWorkspaceId } from "@/dash/workspace";
+import { inventoryPayload, parseDatabase } from "@/turbo-inventory/parse";
 import { adminDb } from "./admin";
-import type { PollStatus, TikTokTokens } from "./types";
+import { applyBreakPacks } from "./breakPacks";
+import { ingestOrders } from "./client";
+import type { PollStatus, TikTokRawOrder, TikTokTokens } from "./types";
 
 function workspaceId() {
   return turboWorkspaceId();
@@ -120,25 +126,132 @@ export async function listRecentStreams(limit = 40): Promise<BreakStream[]> {
     .filter((stream: BreakStream) => !stream.deletedAt);
 }
 
-export async function saveStreamOrders(
-  stream: BreakStream,
-  orders: BreakStream["orders"],
-  rounds?: BreakStream["rounds"],
-) {
-  const next: BreakStream = {
-    ...stream,
-    orders,
-    rounds: rounds ?? stream.rounds,
-  };
-  await streamsCol().doc(stream.id).set(
-    {
-      orders,
-      ...(rounds ? { rounds } : {}),
-      updatedAt: FieldValue.serverTimestamp(),
-    },
-    { merge: true },
-  );
-  await publishOverlayAdmin(next);
+/**
+ * Ingest fetched orders into the latest copy of the stream, drop anything
+ * after the idle window, and move pre-entered packs onto their break.
+ */
+export async function commitStreamPoll(streamId: string, list: TikTokRawOrder[]) {
+  const db = adminDb();
+  const ref = streamsCol().doc(streamId);
+  const stockRef = db.doc(`workspaces/${workspaceId()}/inventory/stock`);
+
+  const result = await db.runTransaction(async (tx) => {
+    const snap = await tx.get(ref);
+    if (!snap.exists) return null;
+    const stream = parseStream(snap.id, snap.data() as Record<string, unknown>);
+    if (stream.status !== "live" || stream.deletedAt) return null;
+
+    let ingested = ingestOrders(stream, list);
+    const idleEnd = streamIdleEnd(stream, ingested.orders);
+    if (idleEnd != null) {
+      ingested = ingestOrders(
+        stream,
+        list.filter(
+          (raw) => stream.orders[raw.id] || (raw.create_time || 0) * 1000 < idleEnd,
+        ),
+      );
+    }
+
+    const { orders } = ingested;
+    let rounds = ingested.rounds;
+    let changed = ingested.changed;
+    let nextBreak = stream.nextBreak ?? null;
+
+    if (nextBreak) {
+      const draft = nextBreak;
+      const target = rounds.find((round) => round.breakNumber === draft.breakNumber);
+      const latest = highestBreak(rounds)?.breakNumber ?? 0;
+      if (target) {
+        const untouched = streamerCountLines(target.costs).every(
+          (line) => !(Number(line.qty) > 0),
+        );
+        if (untouched && draft.packs.some((pack) => pack.qty > 0)) {
+          const [stockSnap, metaSnap] = await Promise.all([
+            tx.get(stockRef),
+            tx.get(metaRef()),
+          ]);
+          const applied = applyBreakPacks(
+            stream,
+            target,
+            packsForRound(draft, target),
+            parseDatabase(stockSnap.data()),
+            normalizePackSkus(metaSnap.data()?.packSkus),
+          );
+          rounds = rounds.map((round) =>
+            round.id === target.id ? applied.round : round,
+          );
+          tx.set(
+            stockRef,
+            {
+              ...inventoryPayload(applied.database),
+              updatedAt: FieldValue.serverTimestamp(),
+            },
+            { merge: true },
+          );
+          tx.set(
+            metaRef(),
+            {
+              lastUnmapped: applied.lastUnmapped,
+              updatedAt: FieldValue.serverTimestamp(),
+            },
+            { merge: true },
+          );
+        }
+        nextBreak = null;
+        changed = true;
+      } else if (latest > draft.breakNumber) {
+        nextBreak = null;
+        changed = true;
+      }
+    }
+
+    if (idleEnd != null) {
+      tx.set(
+        ref,
+        {
+          orders,
+          rounds,
+          nextBreak: null,
+          status: "ended",
+          end: idleEnd,
+          autoEnded: true,
+          updatedAt: FieldValue.serverTimestamp(),
+        },
+        { merge: true },
+      );
+      tx.set(
+        metaRef(),
+        { currentStreamId: null, updatedAt: FieldValue.serverTimestamp() },
+        { merge: true },
+      );
+      const ended: BreakStream = {
+        ...stream,
+        orders,
+        rounds,
+        nextBreak: null,
+        status: "ended",
+        end: idleEnd,
+        autoEnded: true,
+      };
+      return { stream: ended, changed: true, ended: true };
+    }
+
+    if (changed) {
+      tx.set(
+        ref,
+        { orders, rounds, nextBreak, updatedAt: FieldValue.serverTimestamp() },
+        { merge: true },
+      );
+    }
+    return {
+      stream: { ...stream, orders, rounds, nextBreak },
+      changed,
+      ended: false,
+    };
+  });
+
+  if (result?.changed) await publishOverlayAdmin(result.stream);
+  return result;
 }
 
 async function publishOverlayAdmin(stream: BreakStream | null) {
