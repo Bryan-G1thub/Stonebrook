@@ -50,7 +50,6 @@ export default function StreamBoard({ streamId }: { streamId: string }) {
   const [tiktok, setTiktok] = useState<TikTokUiStatus | null>(null);
   const [catchUpOpen, setCatchUpOpen] = useState(false);
   const [catchUpDraft, setCatchUpDraft] = useState("");
-  const [packCostOpen, setPackCostOpen] = useState(false);
   const breakDetailRef = useRef<HTMLElement | null>(null);
 
   useEffect(() => {
@@ -447,22 +446,14 @@ export default function StreamBoard({ streamId }: { streamId: string }) {
                 {money(summary.totals.pending)}
               </p>
             </div>
-            <button
-              type="button"
-              aria-expanded={packCostOpen}
-              onClick={() => setPackCostOpen((open) => !open)}
-              className="rounded-xl bg-zinc-50 px-3 py-2 text-left"
-            >
-              <p className="flex items-center justify-between gap-2 text-[11px] text-zinc-400 uppercase tracking-wide">
+            <div className="rounded-xl bg-zinc-50 px-3 py-2">
+              <p className="text-[11px] text-zinc-400 uppercase tracking-wide">
                 Pack cost
-                <span aria-hidden className="text-zinc-500">
-                  {packCostOpen ? "▴" : "▾"}
-                </span>
               </p>
               <p className="mt-0.5 text-sm font-semibold tabular-nums">
                 {money(summary.totals.cost)}
               </p>
-            </button>
+            </div>
             <div className="rounded-xl bg-zinc-50 px-3 py-2">
               <p className="text-[11px] text-zinc-400 uppercase tracking-wide">
                 Fees
@@ -480,39 +471,44 @@ export default function StreamBoard({ streamId }: { streamId: string }) {
               </p>
             </div>
           </div>
-          {packCostOpen ? (
-            <div className="mt-3 rounded-xl border border-zinc-100 bg-zinc-50 px-3 py-2">
-              {packCostRows.length === 0 ? (
-                <p className="py-1 text-sm text-zinc-400">
-                  No packs or promos counted yet.
-                </p>
-              ) : (
-                <ul className="divide-y divide-zinc-200/80">
-                  {packCostRows.map((row) => (
-                    <li
-                      key={row.name}
-                      className="flex items-start justify-between gap-3 py-2 text-sm"
-                    >
-                      <span className="min-w-0">
-                        <span className="block truncate font-medium text-zinc-800">
-                          {row.qty > 0 ? `${row.qty} × ` : ""}
-                          {row.name}
-                        </span>
-                        {row.unit != null ? (
-                          <span className="text-xs tabular-nums text-zinc-500">
-                            @ {money(row.unit)}
-                          </span>
-                        ) : null}
-                      </span>
-                      <span className="shrink-0 font-semibold tabular-nums text-zinc-800">
-                        {money(row.cost)}
-                      </span>
-                    </li>
-                  ))}
-                </ul>
-              )}
+          <div className="mt-4 border-t border-zinc-100 pt-3">
+            <div className="max-w-xl">
+            <div className="flex items-center gap-2 text-[11px] tracking-wide text-zinc-400 uppercase">
+              <span className="min-w-0 flex-1">Pack totals · all breaks</span>
+              <span className="w-12 text-right">Qty</span>
+              <span className="w-20 text-right">Cost</span>
             </div>
-          ) : null}
+            {packCostRows.length === 0 ? (
+              <p className="mt-2 text-sm text-zinc-400">
+                No packs or promos counted yet.
+              </p>
+            ) : (
+              <ul className="mt-2 space-y-1.5">
+                {packCostRows.map((row) => (
+                  <li
+                    key={row.name}
+                    className="flex min-w-0 items-baseline gap-2 text-sm"
+                  >
+                    <span className="min-w-0 flex-1 text-zinc-800">
+                      {row.name}
+                      {row.unit != null ? (
+                        <span className="ml-1.5 text-xs whitespace-nowrap tabular-nums text-zinc-400">
+                          @ {money(row.unit)}
+                        </span>
+                      ) : null}
+                    </span>
+                    <span className="w-12 shrink-0 text-right font-semibold tabular-nums text-zinc-900">
+                      {row.qty || "—"}
+                    </span>
+                    <span className="w-20 shrink-0 text-right tabular-nums text-zinc-600">
+                      {money(row.cost)}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            )}
+            </div>
+          </div>
         </section>
 
         <nav
