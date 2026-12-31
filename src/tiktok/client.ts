@@ -3,7 +3,7 @@ import { breakLabel, parseBreakNumber } from "@/dash/breakNumber";
 import { isGiveawayTitle, isOtherOrder } from "@/dash/orderKind";
 import type { BreakStream, Round, StreamOrder } from "@/dash/streamTypes";
 import { copyCostLines, newId } from "@/dash/streamParse";
-import { tiktokConfig } from "./config";
+import { tiktokConfig, type TikTokChannel } from "./config";
 import type {
   IngestOrder,
   OrderParts,
@@ -31,8 +31,11 @@ function sign(
   return createHmac("sha256", appSecret).update(s).digest("hex");
 }
 
-async function tokenCall(params: Record<string, string>) {
-  const cfg = tiktokConfig();
+async function tokenCall(
+  params: Record<string, string>,
+  channel: TikTokChannel = "tiktok",
+) {
+  const cfg = tiktokConfig(channel);
   const url =
     cfg.authHost +
     "/api/v2/token/" +
@@ -60,11 +63,17 @@ async function tokenCall(params: Record<string, string>) {
   return json.data;
 }
 
-export async function exchangeAuthCode(code: string): Promise<TikTokTokens> {
-  const d = await tokenCall({
-    auth_code: code,
-    grant_type: "authorized_code",
-  });
+export async function exchangeAuthCode(
+  code: string,
+  channel: TikTokChannel = "tiktok",
+): Promise<TikTokTokens> {
+  const d = await tokenCall(
+    {
+      auth_code: code,
+      grant_type: "authorized_code",
+    },
+    channel,
+  );
   let tokens: TikTokTokens = {
     access_token: d.access_token,
     access_expires: d.access_token_expire_in * 1000,
@@ -72,7 +81,14 @@ export async function exchangeAuthCode(code: string): Promise<TikTokTokens> {
     refresh_expires: d.refresh_token_expire_in * 1000,
     seller: d.seller_name,
   };
-  const shops = (await tts("GET", "/authorization/202309/shops", tokens)) as {
+  const shops = (await tts(
+    "GET",
+    "/authorization/202309/shops",
+    tokens,
+    {},
+    undefined,
+    channel,
+  )) as {
     shops?: { cipher: string; name: string }[];
   };
   const shop = (shops.shops || [])[0];
@@ -87,14 +103,18 @@ export async function exchangeAuthCode(code: string): Promise<TikTokTokens> {
 
 export async function ensureFreshTokens(
   tokens: TikTokTokens,
+  channel: TikTokChannel = "tiktok",
 ): Promise<{ tokens: TikTokTokens; changed: boolean }> {
   if (Date.now() < tokens.access_expires - 3600e3) {
     return { tokens, changed: false };
   }
-  const d = await tokenCall({
-    refresh_token: tokens.refresh_token,
-    grant_type: "refresh_token",
-  });
+  const d = await tokenCall(
+    {
+      refresh_token: tokens.refresh_token,
+      grant_type: "refresh_token",
+    },
+    channel,
+  );
   return {
     changed: true,
     tokens: {
@@ -113,8 +133,9 @@ async function tts(
   tokens: TikTokTokens,
   query: Record<string, string | number> = {},
   bodyObj?: Record<string, unknown>,
+  channel: TikTokChannel = "tiktok",
 ) {
-  const cfg = tiktokConfig();
+  const cfg = tiktokConfig(channel);
   const params: Record<string, string | number> = {
     app_key: cfg.appKey,
     timestamp: Math.floor(Date.now() / 1000),
@@ -217,7 +238,11 @@ export function orderParts(pay: Record<string, unknown>): OrderParts {
   return { sale, lines, flag: lines.some((l) => l.flag) };
 }
 
-export async function fetchOrdersSince(tokens: TikTokTokens, sec: number) {
+export async function fetchOrdersSince(
+  tokens: TikTokTokens,
+  sec: number,
+  channel: TikTokChannel = "tiktok",
+) {
   const out: TikTokRawOrder[] = [];
   let page_token: string | undefined;
   for (let i = 0; i < 20; i++) {
@@ -233,6 +258,7 @@ export async function fetchOrdersSince(tokens: TikTokTokens, sec: number) {
       tokens,
       q,
       { create_time_ge: sec },
+      channel,
     )) as { orders?: TikTokRawOrder[]; next_page_token?: string };
     out.push(...(data.orders || []));
     if (!data.next_page_token) break;
@@ -539,8 +565,8 @@ export function ingestOrders(
   return { orders, rounds, changed };
 }
 
-export function authorizeUrl(state: string) {
-  const cfg = tiktokConfig();
+export function authorizeUrl(state: string, channel: TikTokChannel = "tiktok") {
+  const cfg = tiktokConfig(channel);
   return (
     cfg.authorize +
     "?service_id=" +

@@ -10,6 +10,8 @@ export type Product = {
   sku?: string;
 };
 
+export type StockLocation = "main" | "turbo-tcg";
+
 export type Lot = {
   id: string;
   barcode: string;
@@ -19,6 +21,19 @@ export type Lot = {
   createdAt: string;
   /** Shortage lots can go negative when a break consumes more than on hand. */
   shortage?: boolean;
+  /** Missing location is treated as main for older stock. */
+  location?: StockLocation;
+};
+
+export type InventoryMove = {
+  id: string;
+  barcode: string;
+  name: string;
+  qty: number;
+  from: StockLocation;
+  to: StockLocation;
+  at: string;
+  note?: string;
 };
 
 export type Sale = {
@@ -60,6 +75,9 @@ export type InventoryDatabase = {
   sales: Sale[];
   channels: string[];
   shortages: ShortageEvent[];
+  moves: InventoryMove[];
+  /** True after the first main / Turbo TCG split. */
+  locationsReady?: boolean;
 };
 
 export const emptyDatabase = (): InventoryDatabase => ({
@@ -68,4 +86,5 @@ export const emptyDatabase = (): InventoryDatabase => ({
   sales: [],
   channels: [],
   shortages: [],
+  moves: [],
 });

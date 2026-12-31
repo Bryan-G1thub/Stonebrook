@@ -19,8 +19,10 @@ function workspaceId() {
   return turboWorkspaceId();
 }
 
-function secretsRef() {
-  return adminDb().doc(`workspaces/${workspaceId()}/secrets/tiktok`);
+function secretsRef(channel: "tiktok" | "tiktok2" = "tiktok") {
+  return adminDb().doc(
+    `workspaces/${workspaceId()}/secrets/${channel === "tiktok2" ? "tiktok2" : "tiktok"}`,
+  );
 }
 
 function metaRef() {
@@ -35,8 +37,10 @@ function liveOverlayRef() {
   return adminDb().doc(`workspaces/${workspaceId()}/public/live`);
 }
 
-export async function loadTikTokTokens(): Promise<TikTokTokens | null> {
-  const snap = await secretsRef().get();
+export async function loadTikTokTokens(
+  channel: "tiktok" | "tiktok2" = "tiktok",
+): Promise<TikTokTokens | null> {
+  const snap = await secretsRef(channel).get();
   if (!snap.exists) return null;
   const data = snap.data() || {};
   if (typeof data.access_token !== "string" || !data.access_token) return null;
@@ -51,17 +55,21 @@ export async function loadTikTokTokens(): Promise<TikTokTokens | null> {
   };
 }
 
-export async function saveTikTokTokens(tokens: TikTokTokens) {
-  await secretsRef().set(
+export async function saveTikTokTokens(
+  tokens: TikTokTokens,
+  channel: "tiktok" | "tiktok2" = "tiktok",
+) {
+  await secretsRef(channel).set(
     {
       ...tokens,
       updatedAt: FieldValue.serverTimestamp(),
     },
     { merge: true },
   );
+  const metaKey = channel === "tiktok2" ? "tiktok2" : "tiktok";
   await metaRef().set(
     {
-      tiktok: {
+      [metaKey]: {
         connected: true,
         shopName: tokens.shop_name || tokens.seller || null,
         updatedAt: Date.now(),

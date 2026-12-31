@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useDashAuth } from "@/dash/auth";
-import { money, streamPackCosts, summarizeStream } from "@/dash/streamCalc";
+import { formatMargin, money, streamPackCosts, summarizeStream } from "@/dash/streamCalc";
 import {
   addCost,
   addManualSale,
@@ -403,36 +403,42 @@ export default function StreamBoard({ streamId }: { streamId: string }) {
               </p>
             </div>
           </div>
-          <div className="mt-4 grid grid-cols-3 gap-2">
-            <div className="rounded-xl bg-zinc-50 px-3 py-2">
-              <p className="text-[11px] text-zinc-400 uppercase tracking-wide">
-                Pending
-              </p>
-              <p className="turbo-num mt-1 text-base">
-                {money(summary.totals.pending)}
-              </p>
+          <div className="mt-4 flex flex-wrap items-end justify-between gap-3">
+            <div className="grid min-w-0 flex-1 grid-cols-2 gap-2">
+              <div className="rounded-xl bg-zinc-50 px-3 py-2">
+                <p className="text-[11px] text-zinc-400 uppercase tracking-wide">
+                  Cost of goods
+                </p>
+                <p className="turbo-num mt-1 text-base">
+                  {money(summary.totals.cost)}
+                </p>
+              </div>
+              <div className="rounded-xl bg-zinc-50 px-3 py-2">
+                <p className="text-[11px] text-zinc-400 uppercase tracking-wide">
+                  Fees
+                </p>
+                <p className="turbo-num mt-1 text-base">
+                  {money(summary.totals.fee)}
+                </p>
+              </div>
             </div>
-            <div className="rounded-xl bg-zinc-50 px-3 py-2">
+            <div className="ml-auto text-right">
               <p className="text-[11px] text-zinc-400 uppercase tracking-wide">
-                Pack cost
+                Margin
               </p>
-              <p className="turbo-num mt-1 text-base">
-                {money(summary.totals.cost)}
-              </p>
-            </div>
-            <div className="rounded-xl bg-zinc-50 px-3 py-2">
-              <p className="text-[11px] text-zinc-400 uppercase tracking-wide">
-                Fees
-              </p>
-              <p className="turbo-num mt-1 text-base">
-                {money(summary.totals.fee)}
+              <p
+                className={`turbo-num mt-1 text-2xl sm:text-3xl ${
+                  summary.totals.net >= 0 ? "text-emerald-600" : "text-red-600"
+                }`}
+              >
+                {formatMargin(summary.totals.net, summary.totals.rev)}
               </p>
             </div>
           </div>
           <div className="mt-4 border-t border-zinc-100 pt-3">
             <div className="max-w-xl">
             <div className="flex items-center gap-2 text-[11px] tracking-wide text-zinc-400 uppercase">
-              <span className="min-w-0 flex-1">Inventory cost</span>
+              <span className="min-w-0 flex-1">Cost of goods breakdown</span>
               <span className="w-12 text-right">Qty</span>
               <span className="w-20 text-right">Cost</span>
             </div>
@@ -542,6 +548,16 @@ export default function StreamBoard({ streamId }: { streamId: string }) {
                     (after {money(activeRound.fee)} fees · {money(activeRound.cost)}{" "}
                     cost)
                   </span>
+                </p>
+                <p className="mt-1 text-[11px] tracking-wide text-zinc-400 uppercase">
+                  Margin
+                </p>
+                <p
+                  className={`turbo-num mt-1 text-xl ${
+                    activeRound.net >= 0 ? "text-emerald-600" : "text-red-600"
+                  }`}
+                >
+                  {formatMargin(activeRound.net, activeRound.rev)}
                 </p>
               </div>
             </div>

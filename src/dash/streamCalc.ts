@@ -29,6 +29,18 @@ export function money(n: number) {
   return n < 0 ? `-$${abs}` : `$${abs}`;
 }
 
+/** Net profit as a percent of revenue. Null when there is no revenue yet. */
+export function marginPct(net: number, rev: number) {
+  if (!rev) return null;
+  return r2((net / rev) * 100);
+}
+
+export function formatMargin(net: number, rev: number) {
+  const pct = marginPct(net, rev);
+  if (pct == null) return "—";
+  return `${pct.toFixed(1)}%`;
+}
+
 function lineQty(line: CostLine) {
   if (line.preset || line.qty != null) {
     return Math.max(0, Number(line.qty) || 0);

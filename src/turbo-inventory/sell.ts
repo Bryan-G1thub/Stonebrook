@@ -1,6 +1,31 @@
 import { barcodesMatch } from "./barcode";
 import { costOfNextUnit, bottomLot, unitsOnHand } from "./stack";
-import type { InventoryDatabase, Sale } from "./types";
+import type { InventoryDatabase, Sale, StockLocation } from "./types";
+
+function bottomLotForSell(
+  lots: InventoryDatabase["lots"],
+  barcode: string,
+  locations?: StockLocation[],
+) {
+  if (!locations || locations.length === 0) return bottomLot(lots, barcode);
+  for (const location of locations) {
+    const lot = bottomLot(lots, barcode, location);
+    if (lot) return lot;
+  }
+  return null;
+}
+
+function onHandForSell(
+  lots: InventoryDatabase["lots"],
+  barcode: string,
+  locations?: StockLocation[],
+) {
+  if (!locations || locations.length === 0) return unitsOnHand(lots, barcode);
+  return locations.reduce(
+    (sum, location) => sum + unitsOnHand(lots, barcode, location),
+    0,
+  );
+}
 
 function storedBarcode(database: InventoryDatabase, scanned: string) {
   const product = database.products.find((item) => barcodesMatch(item.barcode, scanned));
@@ -32,6 +57,7 @@ export function sellOneUnit(
   show: { date: string; channel: string },
   id: string,
   soldAt: string,
+  locations?: StockLocation[],
 ): SellResult {
   const channel = show.channel.trim();
   if (!show.date || !channel) return { status: "missing" };
@@ -41,7 +67,7 @@ export function sellOneUnit(
 
   const name =
     database.products.find((product) => product.barcode === code)?.name ?? "";
-  const lot = bottomLot(database.lots, code);
+  const lot = bottomLotForSell(database.lots, code, locations);
   if (!lot) {
     return name ? { status: "empty", name } : { status: "missing" };
   }
@@ -71,7 +97,7 @@ export function sellOneUnit(
     database: next,
     name: name || barcode,
     unitCostCents,
-    remaining: unitsOnHand(lots, code),
+    remaining: onHandForSell(lots, code, locations),
   };
 }
 
@@ -97,6 +123,7 @@ export function removeUnits(
   soldAt: string,
   batchId: string,
   sale?: { date: string },
+  locations?: StockLocation[],
 ): RemoveResult {
   const trimmed = note.trim();
   const qtyWanted = Math.max(0, Math.floor(qty));
@@ -107,7 +134,7 @@ export function removeUnits(
 
   const name =
     database.products.find((product) => product.barcode === code)?.name ?? "";
-  const onHand = unitsOnHand(database.lots, code);
+  const onHand = onHandForSell(database.lots, code, locations);
   if (onHand <= 0) {
     return name ? { status: "empty", name } : { status: "missing" };
   }
@@ -119,7 +146,7 @@ export function removeUnits(
   let sales = database.sales.slice();
   let left = qtyWanted;
   while (left > 0) {
-    const lot = bottomLot(lots, code);
+    const lot = bottomLotForSell(lots, code, locations);
     if (!lot) break;
     const unitCostCents = costOfNextUnit(lot);
     const entry: Sale = {
@@ -159,7 +186,7 @@ export function removeUnits(
     status: "removed",
     database: { ...database, lots, sales },
     name: name || barcode,
-    remaining: unitsOnHand(lots, code),
+    remaining: onHandForSell(lots, code, locations),
     removed: qtyWanted,
   };
 }

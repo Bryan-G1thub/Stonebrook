@@ -5,6 +5,7 @@ import { onSnapshot } from "firebase/firestore";
 import { parseDatabase } from "@/turbo-inventory/parse";
 import { sharedStockRef } from "@/turbo-inventory/storage";
 import { looseInventoryMatch } from "@/turbo-inventory/names";
+import { breakPullLocation } from "@/turbo-inventory/locations";
 import { unitsOnHand } from "@/turbo-inventory/stack";
 import type { InventoryDatabase, Product } from "@/turbo-inventory/types";
 import type { CostLine } from "@/dash/streamTypes";
@@ -97,7 +98,9 @@ export default function BreakStockPicker({
   };
 
   const onHand = (barcode: string) =>
-    database ? unitsOnHand(database.lots, barcode) : 0;
+    database
+      ? unitsOnHand(database.lots, barcode, breakPullLocation(database))
+      : 0;
 
   return (
     <section className="mt-4 min-w-0 rounded-2xl border border-zinc-200 bg-white p-4 sm:p-5">

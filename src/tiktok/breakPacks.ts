@@ -6,6 +6,7 @@ import {
   type BreakPull,
   type LastUnmapped,
 } from "@/turbo-inventory/breakStock";
+import { applyInitialChannelSplit } from "@/turbo-inventory/locations";
 import type { InventoryDatabase } from "@/turbo-inventory/types";
 
 function stampLegacyBarcodes(costs: CostLine[], packSkus: Record<string, string>) {
@@ -54,7 +55,10 @@ export function applyBreakPacks(
     }
   }
 
-  const applied = applyRoundPacks(inventory, {
+  const ready = inventory.locationsReady
+    ? inventory
+    : applyInitialChannelSplit(inventory);
+  const applied = applyRoundPacks(ready, {
     streamId: stream.id,
     streamName: stream.name,
     roundId: round.id,

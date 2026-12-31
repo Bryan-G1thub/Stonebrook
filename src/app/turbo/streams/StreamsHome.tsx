@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import { DashAuthGate, useDashAuth } from "@/dash/auth";
-import { money } from "@/dash/streamCalc";
+import { formatMargin, money } from "@/dash/streamCalc";
 import {
   formatClock,
   formatStreamDate,
@@ -163,6 +163,13 @@ function DayCell({
             >
               {money(stream.totals.net)}
             </p>
+            <p
+              className={`turbo-num mt-0.5 ${compact ? "text-[11px] sm:text-sm" : "text-xs sm:text-base"} ${
+                stream.totals.net >= 0 ? "text-emerald-700" : "text-red-600"
+              }`}
+            >
+              {formatMargin(stream.totals.net, stream.totals.rev)}
+            </p>
             {!compact && (
               <p className="mt-1 hidden text-xs text-zinc-500 sm:block">
                 {breakCount(stream)} breaks · {spinCount(stream)} spins
@@ -246,6 +253,11 @@ function Streams() {
     const status = search.get("tiktok");
     if (status === "connected") {
       setConnectNote("TikTok connected.");
+      router.replace("/turbo/streams");
+      return;
+    }
+    if (search.get("tiktok2") === "connected") {
+      setConnectNote("Second TikTok channel connected.");
       router.replace("/turbo/streams");
       return;
     }
@@ -395,6 +407,12 @@ function Streams() {
               Connect TikTok
             </a>
           ) : null}
+          <a
+            href="/api/tiktok/connect?channel=tiktok2"
+            className="mt-3 inline-flex rounded-full border border-zinc-300 px-4 py-2 text-sm text-zinc-700"
+          >
+            Connect second TikTok
+          </a>
         </section>
 
         {live ? (
@@ -426,6 +444,16 @@ function Streams() {
               <Metric label="Net profit" value={money(live.totals.net)} />
               <Metric label="Breaks" value={String(breakCount(live))} />
               <Metric label="Spins" value={String(spinCount(live))} />
+            </div>
+            <div className="mt-4 flex justify-end">
+              <div className="text-right">
+                <p className="text-[11px] tracking-[0.14em] text-white/55 uppercase">
+                  Margin
+                </p>
+                <p className="turbo-num mt-1 text-3xl">
+                  {formatMargin(live.totals.net, live.totals.rev)}
+                </p>
+              </div>
             </div>
           </section>
         ) : (
@@ -524,10 +552,11 @@ function Streams() {
             </div>
           </div>
 
-          <div className="mt-4 grid grid-cols-2 gap-3 lg:grid-cols-5">
+          <div className="mt-4 grid grid-cols-2 gap-3 lg:grid-cols-6">
             <Metric label="Streams" value={String(stats.streams)} />
             <Metric label="Revenue" value={money(stats.sales)} />
             <Metric label="Net profit" value={money(stats.net)} />
+            <Metric label="Margin" value={formatMargin(stats.net, stats.sales)} />
             <Metric label="Breaks" value={String(stats.breaks)} />
             <Metric label="Spins" value={String(stats.spins)} />
           </div>

@@ -1,6 +1,13 @@
 import { barcodesMatch } from "./barcode";
-import { bottomLot, costOfNextUnit, unitsOnHand } from "./stack";
-import type { InventoryDatabase, Lot, Sale, ShortageEvent } from "./types";
+import { breakPullLocation } from "./locations";
+import { bottomLot, costOfNextUnit, lotLocation, unitsOnHand } from "./stack";
+import type {
+  InventoryDatabase,
+  Lot,
+  Sale,
+  ShortageEvent,
+  StockLocation,
+} from "./types";
 
 export type PackSkus = Record<string, string>;
 
@@ -35,21 +42,34 @@ function productName(database: InventoryDatabase, barcode: string) {
   );
 }
 
+function shortageLotId(barcode: string, location?: StockLocation) {
+  return location === "turbo-tcg"
+    ? `shortage-turbo-tcg-${barcode}`
+    : `shortage-${barcode}`;
+}
+
 function ensureShortageLot(
   lots: Lot[],
   barcode: string,
   createdAt: string,
+  location?: StockLocation,
 ): { lots: Lot[]; lot: Lot } {
-  const existing = lots.find((lot) => lot.barcode === barcode && lot.shortage);
+  const existing = lots.find(
+    (lot) =>
+      lot.barcode === barcode &&
+      lot.shortage &&
+      (location == null || lotLocation(lot) === location),
+  );
   if (existing) return { lots, lot: existing };
   const lot: Lot = {
-    id: `shortage-${barcode}`,
+    id: shortageLotId(barcode, location),
     barcode,
     quantity: 0,
     remaining: 0,
     totalCostCents: 0,
     createdAt,
     shortage: true,
+    ...(location ? { location } : {}),
   };
   return { lots: [...lots, lot], lot };
 }
@@ -65,6 +85,7 @@ export type ConsumeContext = {
   breakLabel: string;
   presetName: string;
   soldAt: string;
+  location?: StockLocation;
 };
 
 /** Consume `qty` units FIFO. Remaining FIFO lots first, then a negative shortage lot. */
@@ -84,14 +105,16 @@ export function consumeBreakUnits(
   }
 
   const barcode = storedBarcode(database, barcodeRaw);
-  const onHandBefore = unitsOnHand(database.lots, barcode);
+  const location = ctx.location;
+  const onHandBefore = unitsOnHand(database.lots, barcode, location);
   let lots = database.lots.slice();
   let sales = database.sales.slice();
   let fifoCostCents = 0;
   let left = qtyWanted;
+  const channel = location === "turbo-tcg" ? "Turbo TCG" : "Main";
 
   while (left > 0) {
-    const lot = bottomLot(lots, barcode);
+    const lot = bottomLot(lots, barcode, location);
     if (lot) {
       const unitCostCents = costOfNextUnit(lot);
       fifoCostCents += unitCostCents;
@@ -101,7 +124,7 @@ export function consumeBreakUnits(
         lotId: lot.id,
         unitCostCents,
         stream: ctx.streamName,
-        channel: "Main",
+        channel,
         soldAt: ctx.soldAt,
         kind: "break",
         streamId: ctx.streamId,
@@ -119,7 +142,7 @@ export function consumeBreakUnits(
       continue;
     }
 
-    const ensured = ensureShortageLot(lots, barcode, ctx.soldAt);
+    const ensured = ensureShortageLot(lots, barcode, ctx.soldAt, location);
     lots = ensured.lots.map((entry) =>
       entry.id === ensured.lot.id
         ? { ...entry, remaining: entry.remaining - 1 }
@@ -131,7 +154,7 @@ export function consumeBreakUnits(
       lotId: ensured.lot.id,
       unitCostCents: 0,
       stream: ctx.streamName,
-      channel: "Main",
+      channel,
       soldAt: ctx.soldAt,
       kind: "break",
       streamId: ctx.streamId,
@@ -143,7 +166,7 @@ export function consumeBreakUnits(
     left -= 1;
   }
 
-  const onHandAfter = unitsOnHand(lots, barcode);
+  const onHandAfter = unitsOnHand(lots, barcode, location);
   const qtyShort = Math.max(
     0,
     Math.max(0, -onHandAfter) - Math.max(0, -onHandBefore),
@@ -192,6 +215,7 @@ export function restoreBreakUnits(
   qty: number,
   roundId: string,
   presetName: string,
+  location?: StockLocation,
 ): { database: InventoryDatabase; fifoCostCents: number } {
   const qtyWanted = Math.max(0, Math.floor(qty));
   const barcode = storedBarcode(database, barcodeRaw);
@@ -209,7 +233,7 @@ export function restoreBreakUnits(
   const sales = database.sales.filter((sale) => !restoreIds.has(sale.id));
   const shortages = database.shortages.filter((event) => {
     if (event.barcode !== barcode) return true;
-    return unitsOnHand(lots, barcode) < 0;
+    return unitsOnHand(lots, barcode, location) < 0;
   });
   const remainingSales = matchingBreakSales(sales, roundId, barcode);
   const fifoCostCents = remainingSales.reduce(
@@ -302,6 +326,7 @@ export function applyRoundPacks(
   const lastUnmapped: LastUnmapped[] = [];
   const shortages: ShortageEvent[] = [];
   const seen = new Set<string>();
+  const location = breakPullLocation(next);
 
   for (const pull of input.pulls) {
     const barcode = pull.barcode.trim();
@@ -356,6 +381,7 @@ export function applyRoundPacks(
       breakLabel: input.breakLabel,
       presetName: name,
       soldAt,
+      location,
     };
     const delta = newQty - already;
     if (delta > 0) {
@@ -369,6 +395,7 @@ export function applyRoundPacks(
         -delta,
         input.roundId,
         name,
+        location,
       );
       next = restored.database;
     }
@@ -427,6 +454,7 @@ export function applyRoundPacks(
         qty,
         input.roundId,
         key,
+        location,
       );
       next = restored.database;
     }

@@ -1,14 +1,27 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import Link from "next/link";
 import { onAuthStateChanged, signInWithEmailAndPassword, signOut, type User } from "firebase/auth";
 import { onSnapshot } from "firebase/firestore";
 import { MoreVertical, Trash2, X } from "lucide-react";
 import { ThemeToggle } from "@/dash/theme";
+import SoldHistory from "./SoldHistory";
+import MoveHistory from "./MoveHistory";
+import InventoryNav, { type InventoryNavId } from "./InventoryNav";
 import { inventoryAuth, isFirebaseConfigured } from "@/turbo-inventory/firebase";
 import { formatCents, parseDollarsToCents, parseQuantity } from "@/turbo-inventory/money";
 import {
+  addStockLocation,
+  applyInitialChannelSplit,
+  locationLabel,
+  otherLocation,
+  sellLocations,
+  transferStock,
+} from "@/turbo-inventory/locations";
+import {
   bottomLot,
+  lotLocation,
   newestFirst,
   stockCostCents,
   unitsOnHand,
@@ -30,7 +43,7 @@ import {
   type InventoryDatabase,
   type Lot,
   type Product,
-  type Sale,
+  type StockLocation,
 } from "@/turbo-inventory/types";
 import { compressImageToJpegDataUrl } from "@/turbo-inventory/compressImage";
 import {
@@ -92,7 +105,21 @@ function todayInputValue() {
   return local.toISOString().slice(0, 10);
 }
 
-export default function SourcingApp() {
+type InventoryView = "all" | "main" | "turbo-tcg" | "sold" | "history" | "stock";
+
+function stockView(view: InventoryView): "all" | "main" | "turbo-tcg" {
+  if (view === "main" || view === "turbo-tcg") return view;
+  return "all";
+}
+
+export default function SourcingApp({
+  view = "all",
+}: {
+  view?: InventoryView;
+}) {
+  const place = stockView(view);
+  const locationFilter: StockLocation | undefined =
+    place === "all" ? undefined : place;
   const [database, setDatabase] = useState<InventoryDatabase>(emptyDatabase);
   const [loaded, setLoaded] = useState(false);
   const [authReady, setAuthReady] = useState(false);
@@ -112,6 +139,7 @@ export default function SourcingApp() {
   } | null>(null);
   const databaseRef = useRef(database);
   databaseRef.current = database;
+  const splitTried = useRef(false);
 
   useEffect(() => {
     if (!isFirebaseConfigured()) {
@@ -169,6 +197,25 @@ export default function SourcingApp() {
             setDatabase(fixed);
           });
         }
+        if (
+          hasInventory(remote) &&
+          !remote.locationsReady &&
+          !splitTried.current
+        ) {
+          splitTried.current = true;
+          void transactDatabase((current) =>
+            current.locationsReady
+              ? current
+              : applyInitialChannelSplit(current),
+          )
+            .then((split) => {
+              cacheDatabaseLocally(split);
+              setDatabase(split);
+            })
+            .catch(() =>
+              setNotice("Couldn't split Main and Turbo TCG inventory."),
+            );
+        }
       },
       (error) => {
         window.clearTimeout(slow);
@@ -209,13 +256,19 @@ export default function SourcingApp() {
 
   const productsOnHand = useMemo(() => {
     const stocked = database.lots.filter(
-      (lot) => lot.remaining > 0 || lot.remaining < 0 || lot.shortage,
+      (lot) =>
+        (lot.remaining > 0 || lot.remaining < 0 || lot.shortage) &&
+        (locationFilter == null || lotLocation(lot) === locationFilter),
     );
     const barcodes = new Set(stocked.map((lot) => lot.barcode));
     return [...barcodes]
       .map((code) => {
         const product = database.products.find((entry) => entry.barcode === code);
-        const lots = database.lots.filter((lot) => lot.barcode === code);
+        const lots = database.lots.filter(
+          (lot) =>
+            lot.barcode === code &&
+            (locationFilter == null || lotLocation(lot) === locationFilter),
+        );
         return {
           barcode: code,
           name: product?.name?.trim() || "Unnamed product",
@@ -231,29 +284,13 @@ export default function SourcingApp() {
         const bLatest = newestFirst(b.lots)[0]?.createdAt ?? "";
         return bLatest.localeCompare(aLatest);
       });
-  }, [database]);
+  }, [database, locationFilter]);
 
   const filteredProductsOnHand = useMemo(() => {
     const q = stockQuery.trim();
     if (!q) return productsOnHand;
     return productsOnHand.filter((product) => looseInventoryMatch(product, q));
   }, [productsOnHand, stockQuery]);
-
-  const filteredSales = useMemo(() => {
-    const q = stockQuery.trim().toLowerCase();
-    if (!q) return database.sales;
-    return database.sales.filter((sale) => {
-      const name =
-        database.products.find((product) => product.barcode === sale.barcode)
-          ?.name || sale.barcode;
-      return (
-        name.toLowerCase().includes(q) ||
-        sale.barcode.toLowerCase().includes(q) ||
-        sale.stream.toLowerCase().includes(q) ||
-        (sale.note || "").toLowerCase().includes(q)
-      );
-    });
-  }, [database.products, database.sales, stockQuery]);
 
   const addLot = (input: {
     name: string;
@@ -285,6 +322,7 @@ export default function SourcingApp() {
         remaining: input.quantity,
         totalCostCents: input.totalCostCents,
         createdAt,
+        location: addStockLocation(place),
       };
       return {
         ...current,
@@ -366,6 +404,8 @@ export default function SourcingApp() {
     }));
   };
 
+  const consumeFrom = sellLocations(place, databaseRef.current.locationsReady);
+
   const removeFromStock = (code: string, qty: number, note: string) => {
     const soldAt = new Date().toISOString();
     const batchId = generateId();
@@ -376,6 +416,8 @@ export default function SourcingApp() {
       note,
       soldAt,
       batchId,
+      undefined,
+      consumeFrom,
     );
     if (result.status !== "removed") {
       setNotice(
@@ -390,7 +432,16 @@ export default function SourcingApp() {
     databaseRef.current = result.database;
     setDatabase(result.database);
     void transactDatabase((current) => {
-      const again = removeUnits(current, code, qty, note, soldAt, batchId);
+      const again = removeUnits(
+        current,
+        code,
+        qty,
+        note,
+        soldAt,
+        batchId,
+        undefined,
+        sellLocations(place, current.locationsReady),
+      );
       return again.status === "removed" ? again.database : current;
     }).catch(() => setNotice("Couldn't save that removal."));
     setNotice(
@@ -411,7 +462,16 @@ export default function SourcingApp() {
     const soldAt = new Date().toISOString();
     const batchId = generateId();
     const sale = { date: todayInputValue() };
-    const result = removeUnits(databaseRef.current, code, qty, note, soldAt, batchId, sale);
+    const result = removeUnits(
+      databaseRef.current,
+      code,
+      qty,
+      note,
+      soldAt,
+      batchId,
+      sale,
+      sellLocations(place, databaseRef.current.locationsReady),
+    );
     if (result.status !== "removed") {
       return result.status === "short"
         ? `Only ${result.onHand} on hand.`
@@ -420,7 +480,16 @@ export default function SourcingApp() {
     databaseRef.current = result.database;
     setDatabase(result.database);
     void transactDatabase((current) => {
-      const again = removeUnits(current, code, qty, note, soldAt, batchId, sale);
+      const again = removeUnits(
+        current,
+        code,
+        qty,
+        note,
+        soldAt,
+        batchId,
+        sale,
+        sellLocations(place, current.locationsReady),
+      );
       return again.status === "removed" ? again.database : current;
     })
       .then((next) => {
@@ -452,12 +521,26 @@ export default function SourcingApp() {
     const code = normalizeBarcode(raw);
     const id = generateId();
     const soldAt = new Date().toISOString();
-    const result = sellOneUnit(databaseRef.current, code, activeShow, id, soldAt);
+    const result = sellOneUnit(
+      databaseRef.current,
+      code,
+      activeShow,
+      id,
+      soldAt,
+      sellLocations(place, databaseRef.current.locationsReady),
+    );
     if (result.status === "sold") {
       databaseRef.current = result.database;
       setDatabase(result.database);
       void transactDatabase((current) => {
-        const again = sellOneUnit(current, code, activeShow, id, soldAt);
+        const again = sellOneUnit(
+          current,
+          code,
+          activeShow,
+          id,
+          soldAt,
+          sellLocations(place, current.locationsReady),
+        );
         return again.status === "sold" ? again.database : current;
       });
     }
@@ -538,6 +621,20 @@ export default function SourcingApp() {
         </button>
       </main>
     );
+  }
+
+  if (view === "sold") {
+    return (
+      <SoldHistory
+        database={database}
+        latestId={database.sales[0]?.id}
+        onUndo={undoLatest}
+      />
+    );
+  }
+
+  if (view === "history") {
+    return <MoveHistory database={database} />;
   }
 
   if (step === "sell") {
@@ -671,8 +768,11 @@ export default function SourcingApp() {
 
   if (step === "details") {
     const known = database.products.find((product) => product.barcode === barcode);
-    const existingLots = database.lots.filter((lot) => lot.barcode === barcode);
-    const bottom = bottomLot(database.lots, barcode);
+    const addAt = addStockLocation(place);
+    const existingLots = database.lots.filter(
+      (lot) => lot.barcode === barcode && lotLocation(lot) === addAt,
+    );
+    const bottom = bottomLot(database.lots, barcode, addAt);
     return (
       <ReceiptForm
         barcode={barcode}
@@ -687,28 +787,23 @@ export default function SourcingApp() {
   }
 
   return (
-    <main className="min-h-screen inv-page text-zinc-900">
-      <div className="mx-auto w-full max-w-6xl px-4 sm:px-6 pt-[max(1.5rem,env(safe-area-inset-top))] pb-[calc(7.5rem+env(safe-area-inset-bottom))]">
+    <main className="min-h-dvh bg-white text-zinc-900">
+      <div className="mx-auto w-full max-w-7xl px-4 sm:px-8 pt-[max(1.25rem,env(safe-area-inset-top))] pb-[calc(7.5rem+env(safe-area-inset-bottom))]">
         <div className="flex items-start justify-between gap-3">
           <div>
-            <a
+            <Link
               href="/turbo"
-              className="text-xs font-medium tracking-[0.18em] text-stone-500 uppercase"
+              className="text-xs font-medium tracking-[0.16em] text-zinc-500 uppercase"
             >
               ← Dash
-            </a>
-            <p className="mt-4 text-[11px] font-medium tracking-[0.22em] text-stone-500 uppercase">
-              Stock room
-            </p>
-            <h1
-              className="mt-1 text-4xl tracking-tight sm:text-5xl"
-              style={{ fontFamily: '"Playfair Display", Georgia, serif' }}
-            >
-              Inventory
+            </Link>
+            <h1 className="mt-1 text-3xl font-semibold tracking-tight sm:text-4xl">
+              {place === "main"
+                ? "Main inventory"
+                : place === "turbo-tcg"
+                  ? "Turbo TCG inventory"
+                  : "Inventory"}
             </h1>
-            <p className="mt-2 max-w-xl text-sm leading-6 text-stone-500">
-              Shared team stock. Scan in receipts; breaks pull packs.
-            </p>
           </div>
           <div className="flex shrink-0 items-center gap-2">
             <ThemeToggle />
@@ -721,6 +816,15 @@ export default function SourcingApp() {
             </button>
           </div>
         </div>
+
+        <InventoryNav current={place as InventoryNavId} />
+
+        {place === "all" && database.locationsReady ? (
+          <p className="mt-3 text-sm text-zinc-500">
+            Main {unitsOnHand(database.lots, undefined, "main")} · Turbo TCG{" "}
+            {unitsOnHand(database.lots, undefined, "turbo-tcg")}
+          </p>
+        ) : null}
 
         {database.shortages.length > 0 && (
           <div className="mt-4 rounded-2xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-900">
@@ -738,17 +842,17 @@ export default function SourcingApp() {
           </div>
         )}
 
-        <dl className="inv-ledger mt-6 md:max-w-lg">
-          <div>
-            <dt className="text-[11px] tracking-[0.16em] text-stone-500 uppercase">On hand</dt>
-            <dd className="turbo-num mt-2 text-3xl text-stone-900">
-              {unitsOnHand(database.lots)}
+        <dl className="mt-8 grid gap-3 sm:grid-cols-2 md:max-w-lg">
+          <div className="ops-card rounded-3xl p-4">
+            <dt className="text-[11px] tracking-[0.16em] text-zinc-500 uppercase">On hand</dt>
+            <dd className="turbo-num mt-2 text-3xl text-zinc-900">
+              {unitsOnHand(database.lots, undefined, locationFilter)}
             </dd>
           </div>
-          <div>
-            <dt className="text-[11px] tracking-[0.16em] text-stone-500 uppercase">Cost of stock</dt>
-            <dd className="turbo-num mt-2 text-3xl text-stone-900">
-              {formatCents(stockCostCents(database.lots))}
+          <div className="ops-card rounded-3xl p-4">
+            <dt className="text-[11px] tracking-[0.16em] text-zinc-500 uppercase">Cost of stock</dt>
+            <dd className="turbo-num mt-2 text-3xl text-zinc-900">
+              {formatCents(stockCostCents(database.lots, locationFilter))}
             </dd>
           </div>
         </dl>
@@ -757,7 +861,7 @@ export default function SourcingApp() {
           <p className="mt-4 rounded-xl bg-zinc-900 px-4 py-3 text-sm text-white">{notice}</p>
         )}
 
-        {productsOnHand.length > 0 || database.sales.length > 0 ? (
+        {productsOnHand.length > 0 ? (
           <label className="mt-5 block">
             <span className="sr-only">Search stock</span>
             <input
@@ -795,6 +899,49 @@ export default function SourcingApp() {
                 imageManual={product.imageManual}
                 sku={product.sku}
                 lots={product.lots}
+                locationCounts={
+                  place === "all" && database.locationsReady
+                    ? {
+                        main: unitsOnHand(database.lots, product.barcode, "main"),
+                        turbo: unitsOnHand(
+                          database.lots,
+                          product.barcode,
+                          "turbo-tcg",
+                        ),
+                      }
+                    : null
+                }
+                moveFrom={
+                  database.locationsReady
+                    ? place === "all"
+                      ? "main"
+                      : place
+                    : null
+                }
+                onMove={(qty, from) => {
+                  const to = otherLocation(from);
+                  const available = Math.max(
+                    0,
+                    unitsOnHand(databaseRef.current.lots, product.barcode, from),
+                  );
+                  if (qty <= 0 || qty > available) {
+                    setNotice(`Only ${available} on hand in ${locationLabel(from)}.`);
+                    return false;
+                  }
+                  update((current) =>
+                    transferStock(current, {
+                      barcode: product.barcode,
+                      qty,
+                      from,
+                      to,
+                      note: `Moved to ${locationLabel(to)}`,
+                    }),
+                  );
+                  setNotice(
+                    `Moved ${qty} × ${product.name} from ${locationLabel(from)} to ${locationLabel(to)}.`,
+                  );
+                  return true;
+                }}
                 onSaveDetails={(name, url) =>
                   saveProductDetails(product.barcode, name, url)
                 }
@@ -822,19 +969,10 @@ export default function SourcingApp() {
           </ul>
         )}
 
-        <SoldList
-          sales={filteredSales}
-          nameFor={(code) =>
-            database.products.find((product) => product.barcode === code)?.name || code
-          }
-          latestId={database.sales[0]?.id}
-          onUndo={undoLatest}
-          queryActive={Boolean(stockQuery.trim())}
-        />
       </div>
 
-      <div className="inv-bar fixed inset-x-0 bottom-0 px-4 sm:px-6 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
-        <div className="mx-auto grid max-w-6xl grid-cols-2 gap-2 sm:gap-3">
+      <div className="inv-bar fixed inset-x-0 bottom-0 px-4 sm:px-8 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+        <div className="mx-auto grid max-w-7xl grid-cols-2 gap-2 sm:gap-3">
           <button
             type="button"
             onClick={openSell}
@@ -1310,6 +1448,9 @@ function ProductStack({
   onPrint,
   onUpdateCost,
   canRemove,
+  locationCounts,
+  moveFrom,
+  onMove,
 }: {
   barcode: string;
   name: string;
@@ -1325,6 +1466,9 @@ function ProductStack({
   onPrint: () => void;
   onUpdateCost: (lotId: string, quantity: number, totalCostCents: number) => void;
   canRemove: (lotId: string) => boolean;
+  locationCounts?: { main: number; turbo: number } | null;
+  moveFrom?: StockLocation | null;
+  onMove?: (qty: number, from: StockLocation) => boolean;
 }) {
   const [editing, setEditing] = useState(false);
   const [draftName, setDraftName] = useState(name);
@@ -1337,6 +1481,10 @@ function ProductStack({
   const [removeNote, setRemoveNote] = useState("");
   const [removeError, setRemoveError] = useState("");
   const [menuOpen, setMenuOpen] = useState(false);
+  const [moving, setMoving] = useState(false);
+  const [moveQty, setMoveQty] = useState("1");
+  const [moveSource, setMoveSource] = useState<StockLocation>(moveFrom || "main");
+  const [moveError, setMoveError] = useState("");
   const removeFormRef = useRef<HTMLDivElement | null>(null);
   const menuRef = useRef<HTMLDivElement | null>(null);
   const ordered = newestFirst(lots);
@@ -1422,7 +1570,7 @@ function ProductStack({
           aria-haspopup="menu"
           aria-expanded={menuOpen}
           onClick={() => setMenuOpen((open) => !open)}
-          className="flex size-10 items-center justify-center rounded-lg text-zinc-500 hover:bg-[#efe8db] hover:text-zinc-800"
+          className="flex size-10 items-center justify-center rounded-lg text-zinc-500 hover:bg-zinc-100 hover:text-zinc-800"
         >
           <MoreVertical className="size-5" />
         </button>
@@ -1438,7 +1586,7 @@ function ProductStack({
                 setMenuOpen(false);
                 onPrint();
               }}
-              className="block w-full px-3 py-2.5 text-left text-sm text-zinc-800 hover:bg-[#efe8db]"
+              className="block w-full px-3 py-2.5 text-left text-sm text-zinc-800 hover:bg-zinc-100"
             >
               Print barcode
             </button>
@@ -1456,7 +1604,7 @@ function ProductStack({
               onError={() => setImageBroken(true)}
             />
           ) : (
-            <span className="text-[10px] tracking-wide text-stone-400 uppercase">
+            <span className="text-[10px] tracking-wide text-zinc-400 uppercase">
               No img
             </span>
           )}
@@ -1486,14 +1634,14 @@ function ProductStack({
             <button
               type="button"
               onClick={startEdit}
-              className="text-xs font-medium text-stone-600 underline"
+              className="text-xs font-medium text-zinc-600 underline"
             >
               Edit details
             </button>
             <button
               type="button"
               onClick={onAddStock}
-              className="text-xs font-medium text-stone-600 underline"
+              className="text-xs font-medium text-zinc-600 underline"
             >
               Add stock
             </button>
@@ -1509,6 +1657,25 @@ function ProductStack({
                 className="text-xs font-medium text-red-600/80 underline"
               >
                 Remove
+              </button>
+            ) : null}
+            {onMove && moveFrom && onHand > 0 ? (
+              <button
+                type="button"
+                onClick={() => {
+                  const from =
+                    locationCounts && locationCounts.main <= 0
+                      ? "turbo-tcg"
+                      : moveFrom;
+                  setMoveSource(from);
+                  setMoving(true);
+                  setMoveQty("1");
+                  setMoveError("");
+                  setRemoving(false);
+                }}
+                className="text-xs font-medium text-zinc-600 underline"
+              >
+                Move
               </button>
             ) : null}
           </div>
@@ -1581,7 +1748,7 @@ function ProductStack({
       )}
       <p
         className={`mt-3 text-sm font-medium ${
-          onHand < 0 ? "text-red-700" : "text-stone-700"
+          onHand < 0 ? "text-red-700" : "text-zinc-700"
         }`}
       >
         {onHand < 0 ? `shortage · ${onHand} on hand` : `${onHand} on hand`}
@@ -1589,6 +1756,88 @@ function ProductStack({
           ? ` · bottom price ${formatCents(Math.round(bottom.totalCostCents / bottom.quantity))}`
           : ""}
       </p>
+      {locationCounts ? (
+        <p className="mt-1 text-xs text-zinc-500">
+          Main {locationCounts.main} · Turbo TCG {locationCounts.turbo}
+        </p>
+      ) : null}
+      {moving && onMove ? (
+        <div className="mt-3 rounded-xl inv-lot px-3 py-3">
+          <p className="text-sm font-medium text-zinc-900">
+            Move to {locationLabel(otherLocation(moveSource))}
+          </p>
+          {locationCounts ? (
+            <div className="mt-2 flex flex-wrap gap-2">
+              {(["main", "turbo-tcg"] as StockLocation[]).map((location) => (
+                <button
+                  key={location}
+                  type="button"
+                  onClick={() => setMoveSource(location)}
+                  className={`rounded-full px-3 py-1.5 text-xs font-medium ${
+                    moveSource === location
+                      ? "bg-zinc-900 text-white"
+                      : "bg-white text-zinc-700 ring-1 ring-zinc-200"
+                  }`}
+                >
+                  From {locationLabel(location)}
+                </button>
+              ))}
+            </div>
+          ) : null}
+          <label className="mt-3 block text-xs text-zinc-500">
+            Quantity
+            <input
+              value={moveQty}
+              inputMode="numeric"
+              onChange={(event) => setMoveQty(event.target.value)}
+              className="mt-1 w-full rounded-lg border border-zinc-300 bg-white px-2 py-2 text-base"
+            />
+          </label>
+          {moveError ? (
+            <p className="mt-2 text-xs text-red-600">{moveError}</p>
+          ) : null}
+          <div className="mt-3 flex gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                const qty = parseQuantity(moveQty);
+                const available = locationCounts
+                  ? moveSource === "main"
+                    ? locationCounts.main
+                    : locationCounts.turbo
+                  : onHand;
+                if (qty == null || qty <= 0) {
+                  setMoveError("Enter how many to move.");
+                  return;
+                }
+                if (qty > available) {
+                  setMoveError(
+                    `Only ${available} on hand in ${locationLabel(moveSource)}.`,
+                  );
+                  return;
+                }
+                if (onMove(qty, moveSource)) {
+                  setMoving(false);
+                  setMoveError("");
+                }
+              }}
+              className="rounded-lg bg-zinc-900 px-3 py-1.5 text-sm text-white"
+            >
+              Move
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setMoving(false);
+                setMoveError("");
+              }}
+              className="rounded-lg px-3 py-1.5 text-sm text-zinc-500"
+            >
+              Cancel
+            </button>
+          </div>
+        </div>
+      ) : null}
       {removing ? (
         <div
           ref={removeFormRef}
@@ -1680,6 +1929,7 @@ function ProductStack({
           <LotRow
             key={lot.id}
             lot={lot}
+            showLocation={Boolean(locationCounts)}
             isBottom={lot.id === bottom?.id}
             onRemove={() => onRemove(lot)}
             canRemove={canRemove(lot.id)}
@@ -2014,87 +2264,16 @@ function RecentScans({
   );
 }
 
-function SoldList({
-  sales,
-  nameFor,
-  latestId,
-  onUndo,
-  queryActive = false,
-}: {
-  sales: Sale[];
-  nameFor: (barcode: string) => string;
-  latestId?: string;
-  onUndo: () => void;
-  queryActive?: boolean;
-}) {
-  if (sales.length === 0) {
-    if (!queryActive) return null;
-    return (
-      <section className="mt-8">
-        <h2 className="text-sm font-medium tracking-wide text-zinc-400 uppercase">
-          Sold
-        </h2>
-        <p className="mt-3 text-sm text-zinc-500">No sold items match.</p>
-      </section>
-    );
-  }
-
-  const groups: { stream: string; sales: Sale[] }[] = [];
-  for (const sale of sales) {
-    const group = groups.find((entry) => entry.stream === sale.stream);
-    if (group) group.sales.push(sale);
-    else groups.push({ stream: sale.stream, sales: [sale] });
-  }
-
-  return (
-    <section className="mt-8">
-      <h2 className="text-sm font-medium tracking-[0.16em] text-stone-500 uppercase">Sold</h2>
-      <ul className="mt-3 grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
-        {groups.map((group) => (
-          <li
-            key={group.stream}
-            className="inv-card rounded-2xl p-4"
-          >
-            <p className="font-medium text-stone-900">{group.stream}</p>
-            <ul className="mt-2 space-y-2">
-              {group.sales.map((sale) => (
-                <li key={sale.id} className="flex items-start justify-between gap-3 text-sm">
-                  <span className="min-w-0 break-words">
-                    {nameFor(sale.barcode)}
-                    <span className="mt-0.5 block text-xs text-zinc-500">
-                      {formatCents(sale.unitCostCents)} ·{" "}
-                      {new Intl.DateTimeFormat("en-US", {
-                        month: "short",
-                        day: "numeric",
-                        hour: "numeric",
-                        minute: "2-digit",
-                      }).format(new Date(sale.soldAt))}
-                      {sale.note ? ` · ${sale.note}` : ""}
-                    </span>
-                  </span>
-                  {sale.id === latestId && (
-                    <button type="button" onClick={onUndo} className="shrink-0 px-2 py-2 text-sm text-zinc-500 underline">
-                      Undo
-                    </button>
-                  )}
-                </li>
-              ))}
-            </ul>
-          </li>
-        ))}
-      </ul>
-    </section>
-  );
-}
-
 function LotRow({
   lot,
+  showLocation,
   isBottom,
   onRemove,
   onUpdateCost,
   canRemove,
 }: {
   lot: Lot;
+  showLocation?: boolean;
   isBottom: boolean;
   onRemove: () => void;
   onUpdateCost: (quantity: number, totalCostCents: number) => void;
@@ -2229,6 +2408,7 @@ function LotRow({
                 : `${lot.remaining} left of ${lot.quantity} · ${formatCents(each)}`}
             </p>
             <p className="mt-0.5 text-xs text-zinc-500">
+              {showLocation ? `${locationLabel(lotLocation(lot))} · ` : ""}
               {formatCents(lot.totalCostCents)} paid · {when}
             </p>
             {isBottom && (
@@ -2242,7 +2422,7 @@ function LotRow({
               <button
                 type="button"
                 onClick={() => setEditing(true)}
-                className="min-h-11 rounded-lg px-3 py-2 text-sm font-medium text-stone-600"
+                className="min-h-11 rounded-lg px-3 py-2 text-sm font-medium text-zinc-600"
               >
                 Edit
               </button>

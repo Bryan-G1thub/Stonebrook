@@ -318,7 +318,7 @@ export default function StreamerHome() {
 
   return (
     <main className="hub-page min-h-dvh">
-      <div className="mx-auto max-w-lg px-4 pt-[max(1.25rem,env(safe-area-inset-top))] pb-[max(2rem,env(safe-area-inset-bottom))]">
+      <div className="mx-auto w-full max-w-lg px-4 pt-[max(1.25rem,env(safe-area-inset-top))] pb-[max(2rem,env(safe-area-inset-bottom))] md:max-w-6xl md:px-8">
         <div className="flex items-start justify-between gap-3">
           <div>
             <p className="text-xs font-medium tracking-[0.16em] text-zinc-500 uppercase">
@@ -340,8 +340,10 @@ export default function StreamerHome() {
           </p>
         )}
 
+        <div className="mt-6 lg:grid lg:grid-cols-[minmax(18rem,24rem)_minmax(0,1fr)] lg:items-start lg:gap-6">
+        <div>
         {week && (
-          <section className="hub-card mt-6 rounded-3xl p-5">
+          <section className="hub-card rounded-3xl p-5">
             <p className="text-xs tracking-wide text-zinc-500 uppercase">
               This week
             </p>
@@ -375,7 +377,6 @@ export default function StreamerHome() {
         )}
 
         {stream && (
-          <>
             <section className="hub-live mt-6 rounded-3xl p-5">
               <p className="inline-flex items-center gap-2 text-xs font-semibold tracking-[0.16em] text-white/70 uppercase">
                 <span className="size-1.5 animate-pulse rounded-full bg-emerald-400" />
@@ -401,8 +402,11 @@ export default function StreamerHome() {
                 empty="No packs counted yet."
               />
             </section>
+        )}
+        </div>
 
-            <ul className="mt-5 space-y-3">
+        {stream && (
+            <ul className="mt-5 space-y-3 lg:mt-0">
               {stream.breaks.length === 0 ? (
                 <li className="hub-card rounded-3xl px-4 py-8 text-center text-sm text-zinc-500">
                   Waiting for break # orders…
@@ -427,7 +431,7 @@ export default function StreamerHome() {
                     <div className="flex items-start justify-between gap-3">
                       <div>
                         {current ? (
-                          <p className="mb-1 inline-flex items-center gap-1.5 rounded-full bg-emerald-600 px-2.5 py-0.5 text-[11px] font-semibold tracking-wide text-white uppercase">
+                          <p className="mb-1 inline-flex items-center gap-1.5 rounded-full bg-emerald-600 px-2.5 py-1 text-xs font-semibold tracking-wide text-white uppercase">
                             <span className="size-1.5 animate-pulse rounded-full bg-white" />
                             Live now
                           </p>
@@ -436,7 +440,7 @@ export default function StreamerHome() {
                             Up next
                           </p>
                         ) : null}
-                        <p className="break-num text-3xl leading-none">
+                        <p className={`break-num leading-none ${current ? "text-4xl" : "text-3xl"}`}>
                           {row.label}
                         </p>
                         {row.upcoming ? (
@@ -595,8 +599,8 @@ export default function StreamerHome() {
                 })
               )}
             </ul>
-          </>
         )}
+        </div>
 
         {!error && (live !== null || past.length > 0) && (
           <section className="mt-8">

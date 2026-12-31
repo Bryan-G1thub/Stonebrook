@@ -1,11 +1,17 @@
 import {
   emptyDatabase,
   type InventoryDatabase,
+  type InventoryMove,
   type Lot,
   type Product,
   type Sale,
   type ShortageEvent,
+  type StockLocation,
 } from "./types";
+
+function isLocation(value: unknown): value is StockLocation {
+  return value === "main" || value === "turbo-tcg";
+}
 
 function isProduct(value: unknown): value is Product {
   if (!value || typeof value !== "object") return false;
@@ -66,10 +72,29 @@ function isLot(value: unknown): value is Lot {
   ) {
     return false;
   }
+  if (lot.location != null && !isLocation(lot.location)) {
+    return false;
+  }
   if (lot.shortage) {
     return lot.quantity === 0 && lot.remaining <= 0;
   }
   return lot.quantity > 0 && lot.remaining >= 0 && lot.remaining <= lot.quantity;
+}
+
+function isMove(value: unknown): value is InventoryMove {
+  if (!value || typeof value !== "object") return false;
+  const move = value as InventoryMove;
+  return (
+    typeof move.id === "string" &&
+    typeof move.barcode === "string" &&
+    typeof move.name === "string" &&
+    Number.isInteger(move.qty) &&
+    move.qty > 0 &&
+    isLocation(move.from) &&
+    isLocation(move.to) &&
+    typeof move.at === "string" &&
+    (move.note == null || typeof move.note === "string")
+  );
 }
 
 function isShortage(value: unknown): value is ShortageEvent {
@@ -108,6 +133,8 @@ export function parseDatabase(value: unknown): InventoryDatabase {
     shortages: Array.isArray(parsed.shortages)
       ? parsed.shortages.filter(isShortage)
       : [],
+    moves: Array.isArray(parsed.moves) ? parsed.moves.filter(isMove) : [],
+    locationsReady: parsed.locationsReady === true,
   };
 }
 
@@ -117,7 +144,8 @@ export function hasInventory(database: InventoryDatabase) {
     database.lots.length > 0 ||
     database.sales.length > 0 ||
     database.channels.length > 0 ||
-    database.shortages.length > 0
+    database.shortages.length > 0 ||
+    database.moves.length > 0
   );
 }
 
