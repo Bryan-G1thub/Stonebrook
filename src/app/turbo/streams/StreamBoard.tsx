@@ -13,6 +13,7 @@ import {
   moveOrder,
   refreshLiveOverlay,
   restoreStream,
+  resumeStream,
   setStreamStart,
   trashDaysLeft,
   toggleManualSale,
@@ -269,7 +270,7 @@ export default function StreamBoard({ streamId }: { streamId: string }) {
             </p>
           </div>
           <div className="flex shrink-0 flex-wrap items-center justify-end gap-1 sm:gap-2">
-            {live && (
+            {live ? (
               <>
                 <button
                   type="button"
@@ -298,6 +299,22 @@ export default function StreamBoard({ streamId }: { streamId: string }) {
                   End
                 </button>
               </>
+            ) : (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={async () => {
+                  setBusy(true);
+                  try {
+                    await resumeStream(stream.id);
+                  } finally {
+                    setBusy(false);
+                  }
+                }}
+                className="ops-btn min-h-10 rounded-xl px-3 py-2 text-sm"
+              >
+                Resume
+              </button>
             )}
             <ThemeToggle />
             <button

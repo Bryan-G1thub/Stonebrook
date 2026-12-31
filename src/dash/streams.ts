@@ -486,6 +486,32 @@ export async function endStream(streamId: string) {
   return end;
 }
 
+/** Reopen an auto-ended or stopped stream so TikTok polling can catch up. */
+export async function resumeStream(streamId: string) {
+  const stream = await getStream(streamId);
+  if (!stream || isTrashed(stream)) return null;
+  const live = (await listStreams()).find((item) => item.status === "live");
+  if (live && live.id !== streamId) {
+    throw new Error("Another stream is already live");
+  }
+  const now = Date.now();
+  await updateDoc(streamRef(streamId), {
+    status: "live",
+    end: null,
+    autoEnded: false,
+    idleFrom: now,
+    updatedAt: serverTimestamp(),
+  });
+  await setDoc(
+    metaDoc(),
+    { currentStreamId: streamId, updatedAt: serverTimestamp() },
+    { merge: true },
+  );
+  const next = await getStream(streamId);
+  await publishOverlay(next);
+  return next;
+}
+
 /** Move the poll window back so TikTok orders from earlier in the show get pulled in. */
 export async function setStreamStart(streamId: string, startedAt: number) {
   const stream = await getStream(streamId);

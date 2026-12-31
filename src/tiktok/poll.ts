@@ -1,5 +1,5 @@
 import { STREAM_IDLE_MINUTES, streamIdleEnd } from "@/dash/streamIdle";
-import { ensureFreshTokens, fetchOrdersSince } from "./client";
+import { ensureFreshTokens, fetchOrdersSinceDetailed } from "./client";
 import {
   commitStreamPoll,
   findLiveStream,
@@ -44,13 +44,18 @@ export async function runTikTokPoll() {
     if (refreshed.changed) await saveTikTokTokens(refreshed.tokens);
 
     const since = Math.floor(stream.start / 1000) - 60;
-    const list = await fetchOrdersSince(refreshed.tokens, since);
+    const fetched = await fetchOrdersSinceDetailed(refreshed.tokens, since);
+    const list = fetched.orders;
     const result = await commitStreamPoll(stream.id, list);
     const orderCount = Object.keys(result?.stream.orders ?? stream.orders).length;
 
+    const fetchNote =
+      fetched.totalCount != null
+        ? `fetched ${list.length}/${fetched.totalCount}`
+        : `fetched ${list.length}`;
     const msg = result?.ended
       ? `stream auto-ended after ${STREAM_IDLE_MINUTES} min idle`
-      : `ok · ${orderCount} orders`;
+      : `ok · ${orderCount} orders · ${fetchNote}`;
     await writePollStatus({
       connected: true,
       shopName: refreshed.tokens.shop_name || refreshed.tokens.seller || null,

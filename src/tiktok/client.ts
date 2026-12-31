@@ -243,9 +243,21 @@ export async function fetchOrdersSince(
   sec: number,
   channel: TikTokChannel = "tiktok",
 ) {
-  const out: TikTokRawOrder[] = [];
+  const detailed = await fetchOrdersSinceDetailed(tokens, sec, channel);
+  return detailed.orders;
+}
+
+async function fetchOrderWindow(
+  tokens: TikTokTokens,
+  startSec: number,
+  endSec: number,
+  channel: TikTokChannel,
+) {
+  const byId = new Map<string, TikTokRawOrder>();
   let page_token: string | undefined;
-  for (let i = 0; i < 20; i++) {
+  let totalCount: number | null = null;
+  let pages = 0;
+  for (let i = 0; i < 80; i++) {
     const q: Record<string, string | number> = {
       page_size: 100,
       sort_field: "create_time",
@@ -257,14 +269,56 @@ export async function fetchOrdersSince(
       "/order/202309/orders/search",
       tokens,
       q,
-      { create_time_ge: sec },
+      { create_time_ge: startSec, create_time_lt: endSec },
       channel,
-    )) as { orders?: TikTokRawOrder[]; next_page_token?: string };
-    out.push(...(data.orders || []));
+    )) as {
+      orders?: Array<TikTokRawOrder & { order_id?: string }>;
+      next_page_token?: string;
+      total_count?: number;
+    };
+    pages += 1;
+    if (typeof data.total_count === "number") totalCount = data.total_count;
+    for (const order of data.orders || []) {
+      const id = String(order.id || order.order_id || "");
+      if (!id) continue;
+      byId.set(id, { ...order, id });
+    }
     if (!data.next_page_token) break;
     page_token = data.next_page_token;
   }
-  return out;
+  return { orders: [...byId.values()], totalCount, pages };
+}
+
+export async function fetchOrdersSinceDetailed(
+  tokens: TikTokTokens,
+  sec: number,
+  channel: TikTokChannel = "tiktok",
+) {
+  const endSec = Math.floor(Date.now() / 1000) + 60;
+  const first = await fetchOrderWindow(tokens, sec, endSec, channel);
+  if (first.totalCount == null || first.orders.length >= first.totalCount) {
+    return first;
+  }
+
+  // TikTok search can stop paging before total_count; pull the same range in slices.
+  const byId = new Map(first.orders.map((order) => [order.id, order]));
+  let pages = first.pages;
+  const slice = 30 * 60;
+  for (let start = sec; start < endSec; start += slice) {
+    const window = await fetchOrderWindow(
+      tokens,
+      start,
+      Math.min(endSec, start + slice),
+      channel,
+    );
+    pages += window.pages;
+    for (const order of window.orders) byId.set(order.id, order);
+  }
+  return {
+    orders: [...byId.values()],
+    totalCount: first.totalCount,
+    pages,
+  };
 }
 
 export function roundFor(rounds: Round[], created: number) {
