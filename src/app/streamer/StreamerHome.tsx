@@ -3,8 +3,11 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { money } from "@/dash/streamCalc";
+import { formatStreamTitle, formatUptime } from "@/dash/streamLabel";
+import { ThemeToggle } from "@/dash/theme";
 
-type PackRow = { key: string; name: string; qty: number };
+type PackRow = { key: string; name: string; qty: number; barcode?: string };
+type ProductRow = { barcode: string; name: string };
 
 type BreakRow = {
   id: string;
@@ -67,8 +70,8 @@ function RippedList({
           key={pack.name}
           className="flex items-center justify-between gap-3 text-sm"
         >
-          <span className="min-w-0 truncate text-zinc-300">{pack.name}</span>
-          <span className="tabular-nums text-zinc-100">{pack.qty}</span>
+          <span className="min-w-0 truncate text-zinc-700">{pack.name}</span>
+          <span className="turbo-num text-base text-zinc-900">{pack.qty}</span>
         </li>
       ))}
     </ul>
@@ -103,6 +106,9 @@ export default function StreamerHome() {
     {},
   );
   const [savingId, setSavingId] = useState<string | null>(null);
+  const [products, setProducts] = useState<ProductRow[]>([]);
+  const [packQuery, setPackQuery] = useState<Record<string, string>>({});
+  const [packBusy, setPackBusy] = useState<string | null>(null);
   const upcomingRef = useRef<BreakRow | null>(null);
 
   const refresh = useCallback(async () => {
@@ -172,6 +178,16 @@ export default function StreamerHome() {
     const id = window.setInterval(() => void refresh(), 10_000);
     return () => window.clearInterval(id);
   }, [refresh]);
+
+  useEffect(() => {
+    if (!key) return;
+    void fetch(`/api/streamer/products?key=${encodeURIComponent(key)}`)
+      .then((res) => res.json() as Promise<{ products?: ProductRow[] }>)
+      .then((data) => {
+        if (data.products) setProducts(data.products);
+      })
+      .catch(() => {});
+  }, [key]);
 
   const savePacks = async (roundId: string) => {
     if (!key || savingId || !stream) return;
@@ -248,28 +264,88 @@ export default function StreamerHome() {
     }
   };
 
+  const updateBreakProduct = async (
+    roundId: string,
+    action: "add" | "remove",
+    extra: { barcode?: string; costId?: string },
+  ) => {
+    if (!key || packBusy) return;
+    setPackBusy(roundId);
+    setError(null);
+    try {
+      const res = await fetch("/api/streamer/break-product", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ key, roundId, action, ...extra }),
+      });
+      const data = (await res.json()) as {
+        stream?: StreamView;
+        error?: string;
+      };
+      if (!res.ok) {
+        setError(data.error || "Couldn't update packs.");
+        return;
+      }
+      if (data.stream) {
+        setStream(data.stream);
+        setLive(true);
+        upcomingRef.current =
+          data.stream.breaks.find((b) => b.upcoming) || null;
+        setDrafts((prev) => {
+          const next = { ...prev };
+          for (const item of data.stream!.breaks) {
+            const packDraft = { ...(next[item.id] || {}) };
+            for (const pack of item.packs) {
+              const packKey = pack.key || pack.name;
+              if (packDraft[packKey] == null) {
+                packDraft[packKey] = pack.qty > 0 ? String(pack.qty) : "";
+              }
+            }
+            next[item.id] = packDraft;
+          }
+          return next;
+        });
+      }
+      if (action === "add") {
+        setPackQuery((prev) => ({ ...prev, [roundId]: "" }));
+      }
+    } catch {
+      setError("Couldn't update packs.");
+    } finally {
+      setPackBusy(null);
+    }
+  };
+
   return (
-    <main className="min-h-dvh bg-zinc-950 text-zinc-50">
+    <main className="hub-page min-h-dvh">
       <div className="mx-auto max-w-lg px-4 pt-[max(1.25rem,env(safe-area-inset-top))] pb-[max(2rem,env(safe-area-inset-bottom))]">
-        <p className="text-xs font-medium tracking-[0.16em] text-zinc-500 uppercase">
-          Streamer hub
-        </p>
-        <h1 className="mt-1 text-3xl font-semibold tracking-tight">
-          Your breaks
-        </h1>
+        <div className="flex items-start justify-between gap-3">
+          <div>
+            <p className="text-xs font-medium tracking-[0.16em] text-zinc-500 uppercase">
+              Streamer hub
+            </p>
+            <h1 className="mt-1 text-3xl font-semibold tracking-tight">
+              Turbo TCG
+            </h1>
+            <p className="mt-1 text-lg font-semibold tracking-tight">
+              Your breaks
+            </p>
+          </div>
+          <ThemeToggle />
+        </div>
 
         {error && (
-          <p className="mt-4 rounded-xl bg-red-950/80 px-4 py-3 text-sm text-red-200">
+          <p className="mt-4 rounded-xl bg-red-50 px-4 py-3 text-sm text-red-700">
             {error}
           </p>
         )}
 
         {week && (
-          <section className="mt-6 rounded-2xl border border-zinc-800 bg-zinc-900/80 p-4">
+          <section className="hub-card mt-6 rounded-3xl p-5">
             <p className="text-xs tracking-wide text-zinc-500 uppercase">
               This week
             </p>
-            <p className="mt-1 text-3xl font-semibold tabular-nums tracking-tight">
+            <p className="turbo-num mt-2 text-3xl">
               {money(week.sales)}
             </p>
             <p className="mt-2 text-sm text-zinc-400">
@@ -300,15 +376,21 @@ export default function StreamerHome() {
 
         {stream && (
           <>
-            <section className="mt-6 rounded-2xl border border-zinc-800 bg-zinc-900/80 p-4">
-              <p className="text-xs tracking-wide text-emerald-400 uppercase">
+            <section className="hub-live mt-6 rounded-3xl p-5">
+              <p className="inline-flex items-center gap-2 text-xs font-semibold tracking-[0.16em] text-white/70 uppercase">
+                <span className="size-1.5 animate-pulse rounded-full bg-emerald-400" />
                 Live
               </p>
-              <h2 className="mt-1 text-xl font-semibold">{stream.name}</h2>
-              <p className="mt-3 text-xs tracking-wide text-zinc-500 uppercase">
-                Sales total
+              <h2 className="mt-2 text-xl font-semibold">
+                {formatStreamTitle(stream.start)}
+              </h2>
+              <p className="mt-1 text-sm text-white/55">
+                Live · {formatUptime(stream.start)}
               </p>
-              <p className="mt-1 text-3xl font-semibold tabular-nums tracking-tight">
+              <p className="mt-3 text-xs tracking-wide text-zinc-500 uppercase">
+                Revenue
+              </p>
+              <p className="turbo-num mt-2 text-3xl">
                 {money(stream.salesTotal)}
               </p>
               <p className="mt-4 text-xs tracking-wide text-zinc-500 uppercase">
@@ -322,7 +404,7 @@ export default function StreamerHome() {
 
             <ul className="mt-5 space-y-3">
               {stream.breaks.length === 0 ? (
-                <li className="rounded-2xl border border-dashed border-zinc-800 px-4 py-8 text-center text-sm text-zinc-500">
+                <li className="hub-card rounded-3xl px-4 py-8 text-center text-sm text-zinc-500">
                   Waiting for break # orders…
                 </li>
               ) : (
@@ -332,14 +414,14 @@ export default function StreamerHome() {
                   <li
                     key={row.id}
                     aria-current={current ? "true" : undefined}
-                    className={`rounded-2xl border p-4 ${
+                    className={`hub-card rounded-3xl p-5 ${
                       current
-                        ? "border-white bg-white text-zinc-950 shadow-[0_0_28px_rgba(255,255,255,0.55)]"
+                        ? "hub-card-live"
                         : row.upcoming
-                          ? "border-dashed border-zinc-600 bg-zinc-950"
+                          ? "opacity-80"
                           : row.duplicate
-                            ? "border-amber-700/80 bg-amber-950/40"
-                            : "border-zinc-800 bg-zinc-900/80"
+                            ? "ring-1 ring-amber-300"
+                            : ""
                     }`}
                   >
                     <div className="flex items-start justify-between gap-3">
@@ -350,25 +432,25 @@ export default function StreamerHome() {
                             Live now
                           </p>
                         ) : row.upcoming ? (
-                          <p className="mb-1 inline-flex rounded-full bg-zinc-800 px-2.5 py-0.5 text-[11px] font-semibold tracking-wide text-zinc-200 uppercase">
+                          <p className="mb-1 inline-flex rounded-full bg-zinc-100 px-2.5 py-0.5 text-[11px] font-semibold tracking-wide text-zinc-600 uppercase">
                             Up next
                           </p>
                         ) : null}
-                        <p className="text-2xl font-semibold tabular-nums tracking-tight">
+                        <p className="break-num text-3xl leading-none">
                           {row.label}
                         </p>
-                        <p className={`mt-1 text-sm ${current ? "text-zinc-600" : "text-zinc-400"}`}>
-                          {row.upcoming
-                            ? "Waiting for orders. Packs count once this break starts."
-                            : `${row.spins}/${stream.spinsPerBreak} spins`}
-                        </p>
+                        {row.upcoming ? (
+                          <p className="mt-1 text-sm text-zinc-500">
+                            Waiting for orders. Packs count once this break starts.
+                          </p>
+                        ) : null}
                       </div>
                       {row.upcoming ? null : (
                         <div className="text-right">
                           <p className="text-[11px] tracking-wide text-zinc-500 uppercase">
-                            Sales
+                            Revenue
                           </p>
-                          <p className="text-xl font-semibold tabular-nums">
+                          <p className="turbo-num mt-1 text-xl">
                             {money(row.sales)}
                           </p>
                         </div>
@@ -377,11 +459,7 @@ export default function StreamerHome() {
 
                     {row.duplicate && (
                       <p
-                        className={`mt-3 rounded-xl px-3 py-2 text-sm ${
-                          current
-                            ? "bg-amber-100 text-amber-900"
-                            : "bg-amber-900/50 text-amber-100"
-                        }`}
+                        className="mt-3 rounded-xl bg-amber-50 px-3 py-2 text-sm text-amber-900"
                       >
                         {row.duplicateNote ||
                           "This break # looks duplicated — check with the team."}
@@ -392,19 +470,21 @@ export default function StreamerHome() {
                       <p className="text-xs tracking-wide text-zinc-500 uppercase">
                         What you’re running
                       </p>
-                      {row.packs.length === 0 ? (
+                      {row.upcoming && row.packs.length === 0 ? (
                         <p className="text-sm text-zinc-500">
-                          Team hasn’t added packs to this break yet.
+                          Add packs after this break starts.
+                        </p>
+                      ) : row.packs.length === 0 ? (
+                        <p className="text-sm text-zinc-500">
+                          Search inventory and add the packs for this break.
                         </p>
                       ) : (
                         row.packs.map((pack) => {
                           const packKey = pack.key || pack.name;
                           return (
-                            <label
+                            <div
                               key={packKey}
-                              className={`flex items-center gap-3 text-sm ${
-                                current ? "text-zinc-800" : "text-zinc-300"
-                              }`}
+                              className="flex items-center gap-2 text-sm text-zinc-800"
                             >
                               <span className="min-w-0 flex-1 leading-snug">
                                 {pack.name}
@@ -422,26 +502,89 @@ export default function StreamerHome() {
                                   }))
                                 }
                                 placeholder="0"
-                                className={`w-20 rounded-xl border px-3 py-2 text-right text-base tabular-nums outline-none ${
-                                  current
-                                    ? "border-zinc-300 bg-zinc-50 text-zinc-950 focus:border-zinc-900"
-                                    : "border-zinc-700 bg-zinc-950 text-zinc-50 focus:border-zinc-400"
-                                }`}
+                                className="turbo-num w-20 rounded-xl border border-zinc-300 bg-white px-3 py-2 text-right text-base outline-none focus:border-zinc-900"
                               />
-                            </label>
+                              {!row.upcoming && (
+                                <button
+                                  type="button"
+                                  disabled={packBusy === row.id}
+                                  onClick={() =>
+                                    void updateBreakProduct(row.id, "remove", {
+                                      costId: pack.key,
+                                    })
+                                  }
+                                  className="px-1 text-sm text-zinc-400"
+                                  aria-label={`Remove ${pack.name}`}
+                                >
+                                  ✕
+                                </button>
+                              )}
+                            </div>
                           );
                         })
+                      )}
+                      {!row.upcoming && (
+                        <div className="pt-1">
+                          <input
+                            value={packQuery[row.id] || ""}
+                            onChange={(event) =>
+                              setPackQuery((prev) => ({
+                                ...prev,
+                                [row.id]: event.target.value,
+                              }))
+                            }
+                            placeholder="Search packs to add"
+                            className="w-full rounded-xl border border-zinc-300 bg-white px-3 py-2 text-sm outline-none placeholder:text-zinc-400 focus:border-zinc-900"
+                          />
+                          {(packQuery[row.id] || "").trim() ? (
+                            <ul className="mt-2 space-y-1">
+                              {products
+                                .filter((product) => {
+                                  const q = (packQuery[row.id] || "")
+                                    .trim()
+                                    .toLowerCase();
+                                  return product.name
+                                    .toLowerCase()
+                                    .includes(q);
+                                })
+                                .filter(
+                                  (product) =>
+                                    !row.packs.some(
+                                      (pack) =>
+                                        (pack.barcode &&
+                                          pack.barcode === product.barcode) ||
+                                        pack.name === product.name,
+                                    ),
+                                )
+                                .slice(0, 8)
+                                .map((product) => (
+                                  <li key={product.barcode}>
+                                    <button
+                                      type="button"
+                                      disabled={packBusy === row.id}
+                                      onClick={() =>
+                                        void updateBreakProduct(
+                                          row.id,
+                                          "add",
+                                          { barcode: product.barcode },
+                                        )
+                                      }
+                                      className="w-full rounded-xl bg-zinc-50 px-3 py-2 text-left text-sm text-zinc-900"
+                                    >
+                                      {product.name}
+                                    </button>
+                                  </li>
+                                ))}
+                            </ul>
+                          ) : null}
+                        </div>
                       )}
                       {row.packs.length > 0 && (
                         <button
                           type="button"
                           disabled={savingId === row.id}
                           onClick={() => void savePacks(row.id)}
-                          className={`mt-2 w-full rounded-xl py-3 text-sm font-medium disabled:opacity-50 ${
-                            current
-                              ? "bg-zinc-950 text-white"
-                              : "bg-zinc-100 text-zinc-900"
-                          }`}
+                          className="hub-save mt-2 w-full rounded-xl py-3.5 text-sm font-semibold disabled:opacity-50"
                         >
                           {savingId === row.id ? "Saving…" : "Save packs"}
                         </button>
@@ -457,7 +600,7 @@ export default function StreamerHome() {
 
         {!error && (live !== null || past.length > 0) && (
           <section className="mt-8">
-            <h2 className="text-sm font-medium text-zinc-400">Past streams</h2>
+            <h2 className="text-sm font-medium text-zinc-500">Past streams</h2>
             {past.length === 0 ? (
               <p className="mt-3 text-sm text-zinc-500">No past streams yet.</p>
             ) : (
@@ -467,7 +610,7 @@ export default function StreamerHome() {
                   return (
                     <li
                       key={row.streamId}
-                      className="rounded-2xl border border-zinc-800 bg-zinc-900/80"
+                      className="hub-card rounded-3xl"
                     >
                       <button
                         type="button"
@@ -478,7 +621,7 @@ export default function StreamerHome() {
                       >
                         <div className="min-w-0">
                           <p className="truncate text-lg font-semibold">
-                            {row.name}
+                            {formatStreamTitle(row.start)}
                           </p>
                           <p className="mt-1 text-xs text-zinc-500">
                             {formatWhen(row.start, row.end)}
@@ -493,12 +636,12 @@ export default function StreamerHome() {
                             {row.packsRipped || 0} ripped
                           </p>
                         </div>
-                        <p className="shrink-0 text-lg font-semibold tabular-nums">
+                        <p className="turbo-num shrink-0 text-xl">
                           {money(row.salesTotal)}
                         </p>
                       </button>
                       {open ? (
-                        <div className="space-y-4 border-t border-zinc-800 px-4 py-3">
+                        <div className="space-y-4 border-t border-zinc-100 px-4 py-3">
                           <div>
                             <p className="text-xs tracking-wide text-zinc-500 uppercase">
                               Ripped this stream
@@ -514,16 +657,13 @@ export default function StreamerHome() {
                               return (
                                 <li
                                   key={breakRow.id}
-                                  className="rounded-xl bg-zinc-950/70 px-3 py-3"
+                                  className="rounded-xl bg-zinc-50 px-3 py-3"
                                 >
                                   <div className="flex items-center justify-between gap-3 text-sm">
-                                    <span className="text-zinc-300">
+                                    <span className="break-num text-xl text-zinc-800">
                                       {breakRow.label}
-                                      <span className="ml-2 text-zinc-500">
-                                        {breakRow.spins}/{row.spinsPerBreak}
-                                      </span>
                                     </span>
-                                    <span className="tabular-nums text-zinc-100">
+                                    <span className="turbo-num text-base text-zinc-900">
                                       {money(breakRow.sales)}
                                     </span>
                                   </div>
@@ -538,10 +678,10 @@ export default function StreamerHome() {
                                           key={pack.key || pack.name}
                                           className="flex items-center justify-between gap-3 text-xs"
                                         >
-                                          <span className="min-w-0 truncate text-zinc-400">
+                                          <span className="min-w-0 truncate text-zinc-500">
                                             {pack.name}
                                           </span>
-                                          <span className="tabular-nums text-zinc-200">
+                                          <span className="turbo-num text-sm text-zinc-800">
                                             {pack.qty}
                                           </span>
                                         </li>

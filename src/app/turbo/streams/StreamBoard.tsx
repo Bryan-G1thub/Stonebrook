@@ -14,14 +14,10 @@ import {
   refreshLiveOverlay,
   restoreStream,
   setStreamStart,
-  softDeleteStream,
   trashDaysLeft,
   toggleManualSale,
   updateCostAmount,
-  updateFee,
   watchStream,
-  watchTikTokStatus,
-  type TikTokUiStatus,
 } from "@/dash/streams";
 import {
   allStreamOrders,
@@ -29,8 +25,9 @@ import {
 } from "@/dash/exportSpins";
 import { SPINS_PER_BREAK } from "@/dash/orderKind";
 import { STREAM_IDLE_MINUTES } from "@/dash/streamIdle";
+import { formatClock, formatStreamTitle, formatUptime } from "@/dash/streamLabel";
+import { ThemeToggle } from "@/dash/theme";
 import { type BreakStream } from "@/dash/streamTypes";
-import BreakStockPicker from "./BreakStockPicker";
 
 function toDatetimeLocalValue(ms: number) {
   const local = new Date(ms - new Date(ms).getTimezoneOffset() * 60_000);
@@ -47,10 +44,16 @@ export default function StreamBoard({ streamId }: { streamId: string }) {
   const [manualAmount, setManualAmount] = useState("");
   const [costName, setCostName] = useState("");
   const [costAmount, setCostAmount] = useState("");
-  const [tiktok, setTiktok] = useState<TikTokUiStatus | null>(null);
   const [catchUpOpen, setCatchUpOpen] = useState(false);
   const [catchUpDraft, setCatchUpDraft] = useState("");
   const breakDetailRef = useRef<HTMLElement | null>(null);
+  const [now, setNow] = useState(() => Date.now());
+
+  useEffect(() => {
+    if (!stream || stream.status !== "live") return;
+    const id = window.setInterval(() => setNow(Date.now()), 30_000);
+    return () => window.clearInterval(id);
+  }, [stream?.status, stream?.id]);
 
   useEffect(() => {
     if (!user) return;
@@ -74,11 +77,6 @@ export default function StreamBoard({ streamId }: { streamId: string }) {
     if (!user) return;
     void refreshLiveOverlay(streamId);
   }, [user, streamId]);
-
-  useEffect(() => {
-    if (!user) return;
-    return watchTikTokStatus(setTiktok);
-  }, [user]);
 
   // Hobby cron is daily only — while the board is open, poll TikTok every 15s.
   useEffect(() => {
@@ -196,6 +194,8 @@ export default function StreamBoard({ streamId }: { streamId: string }) {
     if (!stillVisible) setViewRoundId(null);
   }, [viewRoundId, boardRounds, summary]);
 
+  const title = stream ? formatStreamTitle(stream.start) : "";
+
   if (!stream || !summary || !activeRound || !lastRound) {
     return (
       <main className="flex min-h-dvh items-center justify-center bg-zinc-50 text-sm text-zinc-400">
@@ -209,13 +209,13 @@ export default function StreamBoard({ streamId }: { streamId: string }) {
       <main className="min-h-dvh bg-zinc-50 text-zinc-900">
         <div className="mx-auto max-w-lg px-4 pt-[max(1.5rem,env(safe-area-inset-top))]">
           <Link
-            href="/dash/streams"
+            href="/turbo/streams"
             className="text-xs font-medium tracking-[0.16em] text-zinc-400 uppercase"
           >
             ← Streams
           </Link>
           <h1 className="mt-1 text-2xl font-semibold tracking-tight">
-            {stream.name}
+            {title}
           </h1>
           <p className="mt-3 text-sm text-zinc-500">
             In Recently deleted · {trashDaysLeft(stream.deletedAt)}d left
@@ -245,28 +245,27 @@ export default function StreamBoard({ streamId }: { streamId: string }) {
 
   return (
     <main className="min-h-dvh overflow-x-hidden bg-zinc-50 text-zinc-900">
-      <div className="mx-auto w-full max-w-5xl px-4 pt-[max(1rem,env(safe-area-inset-top))] pb-[max(2rem,env(safe-area-inset-bottom))]">
-        <div className="flex items-start justify-between gap-3">
+      <div className="mx-auto w-full max-w-7xl px-4 pt-[max(1.25rem,env(safe-area-inset-top))] pb-[max(2rem,env(safe-area-inset-bottom))] sm:px-8">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
           <div className="min-w-0">
             <Link
-              href="/dash/streams"
-              className="text-xs font-medium tracking-[0.16em] text-zinc-400 uppercase"
+              href="/turbo/streams"
+              className="text-xs font-medium tracking-[0.16em] text-zinc-500 uppercase"
             >
               ← Streams
             </Link>
-            <h1 className="mt-1 truncate text-2xl font-semibold tracking-tight sm:text-3xl">
-              {stream.name}
+            <h1 className="mt-1 text-3xl font-semibold tracking-tight sm:text-4xl">
+              Turbo TCG
             </h1>
+            <p className="mt-1 text-xl font-semibold tracking-tight sm:text-2xl">
+              {title}
+            </p>
             <p className="mt-1 text-sm text-zinc-500">
               {live
-                ? `Live · ends after ${STREAM_IDLE_MINUTES} min idle`
+                ? `Live · ${formatUptime(stream.start, now)}`
                 : stream.autoEnded
                   ? `Auto-ended after ${STREAM_IDLE_MINUTES} min idle`
-                  : "Ended"}{" "}
-              · fee {summary.feePct}%
-              {tiktok
-                ? ` · TikTok ${tiktok.connected ? tiktok.lastPollMsg : "not connected"}`
-                : ""}
+                  : "Ended"}
             </p>
           </div>
           <div className="flex shrink-0 flex-wrap items-center justify-end gap-1 sm:gap-2">
@@ -279,7 +278,7 @@ export default function StreamBoard({ streamId }: { streamId: string }) {
                     setCatchUpDraft(toDatetimeLocalValue(stream.start));
                     setCatchUpOpen((open) => !open);
                   }}
-                  className="min-h-10 rounded-xl border border-zinc-300 bg-white px-3 py-2 text-sm"
+                  className="ops-btn min-h-10 rounded-xl px-3 py-2 text-sm"
                 >
                   Catch up
                 </button>
@@ -294,32 +293,13 @@ export default function StreamBoard({ streamId }: { streamId: string }) {
                       setBusy(false);
                     }
                   }}
-                  className="min-h-10 rounded-xl border border-zinc-300 bg-white px-3 py-2 text-sm"
+                  className="ops-btn min-h-10 rounded-xl px-3 py-2 text-sm"
                 >
                   End
                 </button>
               </>
             )}
-            <button
-              type="button"
-              disabled={busy}
-              onClick={async () => {
-                const ok = window.confirm(
-                  `Delete “${stream.name}”? It’ll sit in Recently deleted for 7 days.`,
-                );
-                if (!ok) return;
-                setBusy(true);
-                try {
-                  await softDeleteStream(stream.id);
-                } catch {
-                  setError("Couldn't delete.");
-                  setBusy(false);
-                }
-              }}
-              className="min-h-10 rounded-xl px-3 py-2 text-sm text-red-600"
-            >
-              Delete
-            </button>
+            <ThemeToggle />
             <button
               type="button"
               onClick={() => void signOutUser()}
@@ -346,7 +326,7 @@ export default function StreamBoard({ streamId }: { streamId: string }) {
         )}
 
         {live && catchUpOpen && (
-          <section className="mt-4 rounded-2xl border border-zinc-200 bg-white p-4">
+          <section className="ops-card mt-4 rounded-3xl p-4">
             <p className="text-sm font-medium text-zinc-800">
               Catch up from earlier
             </p>
@@ -400,49 +380,35 @@ export default function StreamBoard({ streamId }: { streamId: string }) {
           </section>
         )}
 
-        <section className="mt-5 min-w-0 rounded-2xl border border-zinc-200 bg-white p-4 sm:p-5">
+        <section className="ops-card mt-5 min-w-0 rounded-3xl p-4 sm:p-5">
           <div className="grid grid-cols-2 items-end gap-3 sm:flex sm:flex-wrap sm:justify-between sm:gap-4">
             <div className="min-w-0">
               <p className="text-xs text-zinc-400 uppercase tracking-wide">
-                Sales (paid)
+                Revenue
               </p>
-              <p className="text-3xl font-semibold tabular-nums tracking-tight text-zinc-900 sm:text-4xl">
+              <p className="turbo-num mt-1 text-3xl text-zinc-900 sm:text-4xl">
                 {money(summary.totals.rev)}
               </p>
             </div>
             <div className="min-w-0">
               <p className="text-xs text-zinc-400 uppercase tracking-wide">
-                Net after fees + cost
+                Net profit
               </p>
               <p
-                className={`text-2xl font-semibold tabular-nums sm:text-3xl ${
+                className={`turbo-num mt-1 text-2xl sm:text-3xl ${
                   summary.totals.net >= 0 ? "text-emerald-600" : "text-red-600"
                 }`}
               >
                 {money(summary.totals.net)}
               </p>
             </div>
-            <label className="col-span-2 text-sm text-zinc-500 sm:col-span-1">
-              Fee %
-              <input
-                type="number"
-                inputMode="decimal"
-                disabled={!live}
-                defaultValue={summary.feePct}
-                key={`fee-${summary.feePct}`}
-                onBlur={(event) =>
-                  void updateFee(stream.id, Number(event.target.value))
-                }
-                className="mt-1 block h-11 w-24 rounded-xl border border-zinc-300 bg-white px-3 py-2 text-base outline-none focus:border-zinc-900 disabled:bg-zinc-100"
-              />
-            </label>
           </div>
-          <div className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-4">
+          <div className="mt-4 grid grid-cols-3 gap-2">
             <div className="rounded-xl bg-zinc-50 px-3 py-2">
               <p className="text-[11px] text-zinc-400 uppercase tracking-wide">
                 Pending
               </p>
-              <p className="mt-0.5 text-sm font-semibold tabular-nums">
+              <p className="turbo-num mt-1 text-base">
                 {money(summary.totals.pending)}
               </p>
             </div>
@@ -450,7 +416,7 @@ export default function StreamBoard({ streamId }: { streamId: string }) {
               <p className="text-[11px] text-zinc-400 uppercase tracking-wide">
                 Pack cost
               </p>
-              <p className="mt-0.5 text-sm font-semibold tabular-nums">
+              <p className="turbo-num mt-1 text-base">
                 {money(summary.totals.cost)}
               </p>
             </div>
@@ -458,23 +424,15 @@ export default function StreamBoard({ streamId }: { streamId: string }) {
               <p className="text-[11px] text-zinc-400 uppercase tracking-wide">
                 Fees
               </p>
-              <p className="mt-0.5 text-sm font-semibold tabular-nums">
+              <p className="turbo-num mt-1 text-base">
                 {money(summary.totals.fee)}
-              </p>
-            </div>
-            <div className="rounded-xl bg-zinc-50 px-3 py-2">
-              <p className="text-[11px] text-zinc-400 uppercase tracking-wide">
-                Failed
-              </p>
-              <p className="mt-0.5 text-sm font-semibold tabular-nums">
-                {money(summary.totals.fail)}
               </p>
             </div>
           </div>
           <div className="mt-4 border-t border-zinc-100 pt-3">
             <div className="max-w-xl">
             <div className="flex items-center gap-2 text-[11px] tracking-wide text-zinc-400 uppercase">
-              <span className="min-w-0 flex-1">Pack totals · all breaks</span>
+              <span className="min-w-0 flex-1">Inventory cost</span>
               <span className="w-12 text-right">Qty</span>
               <span className="w-20 text-right">Cost</span>
             </div>
@@ -513,7 +471,7 @@ export default function StreamBoard({ streamId }: { streamId: string }) {
 
         <nav
           aria-label="Breaks"
-          className="sticky top-0 z-20 -mx-4 mt-4 overflow-x-auto border-b border-zinc-200 bg-zinc-50/95 px-4 py-2 backdrop-blur"
+          className="sticky top-0 z-20 -mx-4 mt-4 overflow-x-auto px-4 py-2"
         >
           <div className="flex gap-2 pb-0.5">
             {[...boardRounds].reverse().map((round) => {
@@ -529,62 +487,53 @@ export default function StreamBoard({ streamId }: { streamId: string }) {
                   onClick={() =>
                     selectRound(round.id === lastRound.id ? null : round.id)
                   }
-                  className={`min-h-10 shrink-0 rounded-full px-3.5 py-2 text-sm font-medium ${
-                    selected
-                      ? "bg-zinc-900 text-white"
-                      : "bg-white text-zinc-700 ring-1 ring-zinc-200"
+                  className={`min-h-11 shrink-0 rounded-full px-4 py-2 ${
+                    selected ? "break-chip break-chip-active" : "break-chip"
                   }`}
                 >
-                  {label}
-                  <span
-                    className={`ml-1.5 text-xs font-normal ${
-                      selected ? "text-white/60" : "text-zinc-400"
-                    }`}
-                  >
-                    {round.n}/{SPINS_PER_BREAK}
-                  </span>
+                  <span className="break-num text-2xl leading-none">{label}</span>
                 </button>
               );
             })}
           </div>
         </nav>
 
-        <div className="flex min-w-0 flex-col">
-        <div className="order-1 mt-4 grid min-w-0 gap-4 lg:order-2 lg:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)]">
+        <div className="mt-4 grid min-w-0 gap-4">
           <section
             ref={breakDetailRef}
-            className="min-w-0 scroll-mt-16 rounded-2xl border border-zinc-200 bg-white p-4 sm:p-5"
+            className="ops-card min-w-0 scroll-mt-16 rounded-3xl p-4 sm:p-5"
           >
             <div className="flex flex-wrap items-start justify-between gap-2">
               <div className="min-w-0">
-                <h2 className="text-lg font-semibold">
+                <h2 className="break-num text-3xl leading-none">
                   {activeRound.breakNumber != null
                     ? `#${activeRound.breakNumber}`
                     : activeRound.name}
-                  {live && activeRound.id === lastRound.id ? " · live" : ""}
+                  {live && activeRound.id === lastRound.id ? (
+                    <span className="ml-2 align-middle font-sans text-sm font-medium tracking-normal">
+                      live
+                    </span>
+                  ) : null}
                 </h2>
                 <p className="mt-1 text-sm text-zinc-500">
                   {activeRound.n} paid spins
                   {activeRound.pending
                     ? ` · ${money(activeRound.pending)} pending`
                     : ""}
-                  {activeRound.fail
-                    ? ` · ${money(activeRound.fail)} failed`
-                    : ""}
                 </p>
               </div>
               <div className="text-right">
                 <p className="text-[11px] tracking-wide text-zinc-400 uppercase">
-                  Sales
+                  Revenue
                 </p>
-                <p className="text-2xl font-semibold tabular-nums text-zinc-900">
+                <p className="turbo-num mt-1 text-2xl text-zinc-900">
                   {money(activeRound.rev)}
                 </p>
                 <p className="mt-1 text-[11px] tracking-wide text-zinc-400 uppercase">
-                  Net
+                  Net profit
                 </p>
                 <p
-                  className={`text-lg font-semibold tabular-nums ${
+                  className={`turbo-num mt-1 text-xl ${
                     activeRound.net >= 0 ? "text-emerald-600" : "text-red-600"
                   }`}
                 >
@@ -606,7 +555,7 @@ export default function StreamBoard({ streamId }: { streamId: string }) {
               </div>
               {activeRound.costs.filter((line) => line.preset).length === 0 ? (
                 <p className="text-sm text-zinc-400">
-                  Add products from inventory above. Streamer qty shows up here.
+                  Streamer adds packs from the streamer hub. Qty shows up here.
                 </p>
               ) : (
                 activeRound.costs
@@ -778,7 +727,7 @@ export default function StreamBoard({ streamId }: { streamId: string }) {
                       <div className="flex items-start gap-2">
                         <span className="min-w-0 flex-1 break-words">
                           {order.breakNumber != null ? (
-                            <span className="mr-1 font-medium tabular-nums text-zinc-500">
+                            <span className="break-num mr-1 text-base text-zinc-500">
                               #{order.breakNumber}
                             </span>
                           ) : null}
@@ -893,77 +842,9 @@ export default function StreamBoard({ streamId }: { streamId: string }) {
                 </div>
               )}
             </div>
-
-            {(() => {
-              const giveaways = summary.rounds.flatMap(
-                (round) => round.giveaways,
-              );
-              const otherOrders = summary.rounds.flatMap(
-                (round) => round.otherOrders,
-              );
-              if (giveaways.length === 0 && otherOrders.length === 0) {
-                return null;
-              }
-              return (
-                <>
-                  {giveaways.length > 0 ? (
-                    <div className="mt-5 border-t border-zinc-100 pt-3">
-                      <p className="text-xs font-medium tracking-wide text-violet-500/80 uppercase">
-                        Giveaways · {giveaways.length}
-                      </p>
-                      <p className="mt-1 text-xs text-zinc-400">
-                        Logged here only — not spins, not revenue.
-                      </p>
-                      <ul className="mt-2 max-h-40 space-y-1.5 overflow-auto">
-                        {[...giveaways].reverse().map((order) => (
-                          <li
-                            key={order.id}
-                            className="min-w-0 rounded-lg bg-violet-50 px-3 py-2 text-xs text-violet-950"
-                          >
-                            <span className="block break-words font-medium">
-                              {order.productName || order.buyer}
-                            </span>
-                            <span className="mt-0.5 block text-violet-700/70">
-                              {money(order.amount)} ·{" "}
-                              {new Date(order.created).toLocaleTimeString()}
-                            </span>
-                          </li>
-                        ))}
-                      </ul>
-                    </div>
-                  ) : null}
-                  {otherOrders.length > 0 ? (
-                    <div className="mt-5 border-t border-zinc-100 pt-3">
-                      <p className="text-xs font-medium tracking-wide text-sky-600/80 uppercase">
-                        Other orders · {otherOrders.length}
-                      </p>
-                      <p className="mt-1 text-xs text-zinc-400">
-                        Shop listings with no break # — not spins, not revenue.
-                      </p>
-                      <ul className="mt-2 max-h-40 space-y-1.5 overflow-auto">
-                        {[...otherOrders].reverse().map((order) => (
-                          <li
-                            key={order.id}
-                            className="min-w-0 rounded-lg bg-sky-50 px-3 py-2 text-xs text-sky-950"
-                          >
-                            <span className="block break-words font-medium">
-                              {order.productName || order.buyer}
-                            </span>
-                            <span className="mt-0.5 block text-sky-700/70">
-                              {money(order.amount)} ·{" "}
-                              {new Date(order.created).toLocaleTimeString()}
-                            </span>
-                          </li>
-                        ))}
-                      </ul>
-                    </div>
-                  ) : null}
-                </>
-              );
-            })()}
           </section>
 
-          <section className="hidden min-w-0 rounded-2xl border border-zinc-200 bg-white p-4 sm:p-5 lg:block">
+          <section className="ops-card hidden min-w-0 rounded-3xl p-4 sm:p-5 lg:block">
             <div className="flex flex-wrap items-start justify-between gap-2">
               <div>
                 <h2 className="text-lg font-semibold">Breaks</h2>
@@ -981,7 +862,7 @@ export default function StreamBoard({ streamId }: { streamId: string }) {
                     roundsById,
                   )
                 }
-                className="rounded-lg border border-zinc-300 px-3 py-1.5 text-xs font-medium text-zinc-700 disabled:opacity-40"
+                className="ops-btn rounded-xl px-3 py-1.5 text-xs font-medium disabled:opacity-40"
               >
                 Download all spins
               </button>
@@ -994,14 +875,14 @@ export default function StreamBoard({ streamId }: { streamId: string }) {
                     onClick={() =>
                       selectRound(round.id === lastRound.id ? null : round.id)
                     }
-                    className={`flex w-full items-center gap-3 rounded-xl px-3 py-3 text-left ${
+                    className={`flex w-full items-center gap-3 rounded-2xl px-3 py-3 text-left ${
                       round.id === activeRound.id
-                        ? "bg-zinc-900 text-white"
-                        : "bg-zinc-50 text-zinc-900"
+                        ? "break-chip break-chip-active"
+                        : "break-chip"
                     }`}
                   >
                     <div className="min-w-0 flex-1">
-                      <p className="font-medium">
+                      <p className="break-num text-2xl leading-none">
                         {round.breakNumber != null
                           ? `#${round.breakNumber}`
                           : round.name}
@@ -1018,39 +899,33 @@ export default function StreamBoard({ streamId }: { streamId: string }) {
                         ) : null}
                       </p>
                       <p
-                        className={`text-xs ${
+                        className={`mt-1 text-xs ${
                           round.id === activeRound.id
-                            ? "text-white/60"
+                            ? "opacity-70"
                             : "text-zinc-400"
                         }`}
                       >
-                        {round.n}/{SPINS_PER_BREAK} spins
                         {round.giveaways.length
-                          ? ` · ${round.giveaways.length} giveaway`
+                          ? `${round.giveaways.length} giveaway · `
                           : ""}
                         {round.otherOrders.length
-                          ? ` · ${round.otherOrders.length} other`
+                          ? `${round.otherOrders.length} other · `
                           : ""}
-                        {" · "}
-                        net {money(round.net)}
+                        net profit {money(round.net)}
                       </p>
                     </div>
                     <div className="shrink-0 text-right">
                       <p
                         className={`text-[10px] uppercase tracking-wide ${
                           round.id === activeRound.id
-                            ? "text-white/50"
+                            ? "opacity-60"
                             : "text-zinc-400"
                         }`}
                       >
-                        Sales
+                        Revenue
                       </p>
                       <p
-                        className={`font-semibold tabular-nums ${
-                          round.id === activeRound.id
-                            ? "text-white"
-                            : "text-zinc-900"
-                        }`}
+                        className="turbo-num text-lg"
                       >
                         {money(round.rev)}
                       </p>
@@ -1060,15 +935,72 @@ export default function StreamBoard({ streamId }: { streamId: string }) {
               ))}
             </ul>
           </section>
-        </div>
-        <div className="order-2 lg:order-1">
-        <BreakStockPicker
-          streamId={stream.id}
-          roundId={activeRound.id}
-          costs={activeRound.costs}
-          live={live}
-        />
-        </div>
+
+          {(() => {
+            const giveaways = summary.rounds.flatMap(
+              (round) => round.giveaways,
+            );
+            const otherOrders = summary.rounds.flatMap(
+              (round) => round.otherOrders,
+            );
+            if (giveaways.length === 0 && otherOrders.length === 0) {
+              return null;
+            }
+            return (
+              <section className="ops-card min-w-0 rounded-3xl p-4 sm:p-5">
+                {giveaways.length > 0 ? (
+                  <div>
+                    <p className="text-xs font-medium tracking-wide text-violet-500/80 uppercase">
+                      Giveaways · {giveaways.length}
+                    </p>
+                    <p className="mt-1 text-xs text-zinc-400">
+                      Logged here only — not spins, not revenue.
+                    </p>
+                    <ul className="mt-2 max-h-40 space-y-1.5 overflow-auto">
+                      {[...giveaways].reverse().map((order) => (
+                        <li
+                          key={order.id}
+                          className="min-w-0 rounded-xl bg-violet-50 px-3 py-2 text-xs text-violet-950"
+                        >
+                          <span className="block break-words font-medium">
+                            {order.productName || order.buyer}
+                          </span>
+                          <span className="mt-0.5 block text-violet-700/70">
+                            {money(order.amount)} · {formatClock(order.created)}
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                ) : null}
+                {otherOrders.length > 0 ? (
+                  <div className={giveaways.length > 0 ? "mt-5" : ""}>
+                    <p className="text-xs font-medium tracking-wide text-sky-600/80 uppercase">
+                      Other orders · {otherOrders.length}
+                    </p>
+                    <p className="mt-1 text-xs text-zinc-400">
+                      Shop listings with no break # — not spins, not revenue.
+                    </p>
+                    <ul className="mt-2 max-h-40 space-y-1.5 overflow-auto">
+                      {[...otherOrders].reverse().map((order) => (
+                        <li
+                          key={order.id}
+                          className="min-w-0 rounded-xl bg-sky-50 px-3 py-2 text-xs text-sky-950"
+                        >
+                          <span className="block break-words font-medium">
+                            {order.productName || order.buyer}
+                          </span>
+                          <span className="mt-0.5 block text-sky-700/70">
+                            {money(order.amount)} · {formatClock(order.created)}
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                ) : null}
+              </section>
+            );
+          })()}
         </div>
       </div>
     </main>

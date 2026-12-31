@@ -121,6 +121,7 @@ export function toStreamerView(stream: BreakStream) {
         key: packKey(line),
         name: line.name,
         qty: Math.max(0, Number(line.qty) || 0),
+        barcode: line.barcode || "",
       }));
       return {
         id: round.id,
@@ -157,6 +158,7 @@ export function toStreamerView(stream: BreakStream) {
         key: packKey(line),
         name: line.name,
         qty: draftQty(next.draft, line),
+        barcode: line.barcode || "",
       })),
       duplicate: false,
       duplicateNote: null,
@@ -391,4 +393,154 @@ export function parseLiveStreamDoc(
   data: Record<string, unknown>,
 ) {
   return parseStream(id, data);
+}
+
+function stockRef() {
+  return adminDb().doc(
+    `workspaces/${turboWorkspaceId()}/inventory/stock`,
+  );
+}
+
+/** Product names only — no stock counts or costs. */
+export async function listStreamerProducts() {
+  if (!adminConfigured()) throw new Error("Firebase Admin not configured");
+  const snap = await stockRef().get();
+  const database = parseDatabase(snap.data());
+  return database.products
+    .map((product) => ({
+      barcode: product.barcode,
+      name: product.name,
+      sku: product.sku || "",
+    }))
+    .sort((a, b) => a.name.localeCompare(b.name));
+}
+
+export async function setLiveBreakProduct(input: {
+  roundId: string;
+  barcode?: string;
+  costId?: string;
+  action: "add" | "remove";
+}) {
+  if (!adminConfigured()) throw new Error("Firebase Admin not configured");
+  const stream = await findLiveStream();
+  if (!stream) throw new Error("No live stream");
+  if (parseNextBreakId(input.roundId) != null) {
+    throw new Error("Add packs after this break starts");
+  }
+
+  const db = adminDb();
+  const workspaceId = turboWorkspaceId();
+  const streamRef = db.doc(`workspaces/${workspaceId}/streams/${stream.id}`);
+  const inventoryRef = stockRef();
+  const metaRef = db.doc(`workspaces/${workspaceId}`);
+
+  const nextStream = await db.runTransaction(async (tx) => {
+    const [streamSnap, stockSnap, metaSnap] = await Promise.all([
+      tx.get(streamRef),
+      tx.get(inventoryRef),
+      tx.get(metaRef),
+    ]);
+    if (!streamSnap.exists) throw new Error("No live stream");
+    const live = parseStream(
+      streamSnap.id,
+      streamSnap.data() as Record<string, unknown>,
+    );
+    if (live.status !== "live" || live.deletedAt) {
+      throw new Error("No live stream");
+    }
+    const round = live.rounds.find((entry) => entry.id === input.roundId);
+    if (!round) throw new Error("Break not found");
+
+    const inventory = parseDatabase(stockSnap.data());
+    const packSkus = normalizePackSkus(metaSnap.data()?.packSkus);
+    let working = round;
+    let database = inventory;
+
+    const zeroLegacy = () => {
+      if (working.costs.some((line) => line.preset && line.barcode)) return;
+      const counts: Record<string, number> = {};
+      for (const line of streamerCountLines(working.costs)) counts[line.id] = 0;
+      const applied = applyBreakPacks(live, working, counts, database, packSkus);
+      working = applied.round;
+      database = applied.database;
+    };
+
+    if (input.action === "add") {
+      const barcode = (input.barcode || "").trim();
+      const product = database.products.find((item) => item.barcode === barcode);
+      if (!product) throw new Error("Product not found");
+      if (working.costs.some((line) => line.barcode === product.barcode)) {
+        return live;
+      }
+      zeroLegacy();
+      const kept = working.costs.filter(
+        (line) => !(line.preset && !line.barcode),
+      );
+      working = {
+        ...working,
+        costs: [
+          ...kept,
+          {
+            id: newId(),
+            name: product.name,
+            barcode: product.barcode,
+            amount: 0,
+            qty: 0,
+            unitPrice: 0,
+            preset: true,
+            fifo: true,
+            fifoCostCents: 0,
+          },
+        ],
+      };
+    } else {
+      const costId = (input.costId || "").trim();
+      const line = working.costs.find(
+        (item) => item.id === costId && item.preset,
+      );
+      if (!line) throw new Error("Pack not found");
+      const counts: Record<string, number> = {};
+      for (const item of streamerCountLines(working.costs)) {
+        counts[item.id] = item.id === costId ? 0 : Math.max(0, Number(item.qty) || 0);
+      }
+      const applied = applyBreakPacks(
+        live,
+        working,
+        counts,
+        database,
+        packSkus,
+      );
+      working = {
+        ...applied.round,
+        costs: applied.round.costs.filter((item) => item.id !== costId),
+      };
+      database = applied.database;
+    }
+
+    const rounds = live.rounds.map((entry) =>
+      entry.id === working.id ? working : entry,
+    );
+    if (database !== inventory) {
+      tx.set(
+        inventoryRef,
+        {
+          ...inventoryPayload(database),
+          updatedAt: FieldValue.serverTimestamp(),
+        },
+        { merge: true },
+      );
+    }
+    tx.set(
+      streamRef,
+      {
+        rounds,
+        activeAt: Date.now(),
+        updatedAt: FieldValue.serverTimestamp(),
+      },
+      { merge: true },
+    );
+    return { ...live, rounds };
+  });
+
+  return toStreamerView(nextStream);
 }

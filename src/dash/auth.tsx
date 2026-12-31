@@ -17,6 +17,7 @@ import {
   inventoryAuth,
   isFirebaseConfigured,
 } from "@/turbo-inventory/firebase";
+import { ThemeToggle } from "@/dash/theme";
 
 type DashAuthValue = {
   user: User | null;
@@ -108,9 +109,12 @@ export function DashSignIn() {
         onSubmit={submit}
         className="mx-auto flex min-h-dvh max-w-lg flex-col px-4 pt-[max(1.5rem,env(safe-area-inset-top))] pb-[max(1.5rem,env(safe-area-inset-bottom))]"
       >
-        <p className="text-xs font-medium tracking-[0.16em] text-zinc-400 uppercase">
-          Turbo
-        </p>
+        <div className="flex items-start justify-between gap-3">
+          <p className="text-xs font-medium tracking-[0.16em] text-zinc-400 uppercase">
+            Turbo
+          </p>
+          <ThemeToggle />
+        </div>
         <h1 className="mt-1 text-3xl font-semibold tracking-tight">Sign in</h1>
         <p className="mt-2 text-sm text-zinc-500">
           Same login as inventory.

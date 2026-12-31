@@ -11,7 +11,7 @@ export default function StreamerPage() {
   return (
     <Suspense
       fallback={
-        <main className="flex min-h-dvh items-center justify-center bg-zinc-950 text-sm text-zinc-500">
+        <main className="hub-page flex min-h-dvh items-center justify-center text-sm text-zinc-500">
           Loading…
         </main>
       }

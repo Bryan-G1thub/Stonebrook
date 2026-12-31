@@ -15,6 +15,7 @@ import {
 } from "firebase/firestore";
 import { inventoryDb } from "@/turbo-inventory/firebase";
 import { summarizeStream } from "./streamCalc";
+import { formatStreamTitle } from "./streamLabel";
 import type { BreakStream, Round, StreamSummary } from "./streamTypes";
 import { turboWorkspaceId } from "./workspace";
 import {
@@ -190,10 +191,12 @@ export async function refreshLiveOverlay(streamId: string) {
   await publishOverlay(live);
 }
 
+export { formatStreamDate, formatStreamTitle, formatUptime } from "./streamLabel";
+
 export function formatStreamWhen(start: number, end: number | null) {
-  const startLabel = new Date(start).toLocaleString();
+  const startLabel = formatStreamTitle(start);
   if (!end) return `${startLabel} · live`;
-  return `${startLabel} → ${new Date(end).toLocaleString()}`;
+  return `${startLabel} → ${formatStreamTitle(end)}`;
 }
 
 async function loadAllStreamSummaries(): Promise<StreamSummary[]> {
@@ -364,7 +367,7 @@ export async function setRoundBreakCost(
   return stream;
 }
 
-export async function startStream(name: string, startedAt?: number | null) {
+export async function startStream(startedAt?: number | null) {
   const existing = await listStreams();
   const live = existing.find((stream) => stream.status === "live");
   if (live) await endStream(live.id);
@@ -390,7 +393,7 @@ export async function startStream(name: string, startedAt?: number | null) {
   }
   const stream: BreakStream = {
     id: newId(),
-    name: name.trim() || `Stream ${new Date(start).toLocaleString()}`,
+    name: formatStreamTitle(start),
     start,
     end: null,
     feePct: prev?.feePct ?? 6,

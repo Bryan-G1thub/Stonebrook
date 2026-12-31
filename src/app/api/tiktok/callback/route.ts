@@ -8,7 +8,7 @@ export async function GET(req: NextRequest) {
   const origin = req.nextUrl.origin;
   const fail = (msg: string) =>
     NextResponse.redirect(
-      `${origin}/dash/streams?tiktok=error&msg=${encodeURIComponent(msg.slice(0, 180))}`,
+      `${origin}/turbo/streams?tiktok=error&msg=${encodeURIComponent(msg.slice(0, 180))}`,
     );
 
   try {
@@ -39,7 +39,7 @@ export async function GET(req: NextRequest) {
 
     const tokens = await exchangeAuthCode(code);
     await saveTikTokTokens(tokens);
-    const res = NextResponse.redirect(`${origin}/dash/streams?tiktok=connected`);
+    const res = NextResponse.redirect(`${origin}/turbo/streams?tiktok=connected`);
     res.cookies.set("tts_oauth_state", "", { path: "/", maxAge: 0 });
     return res;
   } catch (error) {

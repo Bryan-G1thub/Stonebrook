@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { onAuthStateChanged, signInWithEmailAndPassword, signOut, type User } from "firebase/auth";
 import { onSnapshot } from "firebase/firestore";
 import { MoreVertical, Trash2, X } from "lucide-react";
+import { ThemeToggle } from "@/dash/theme";
 import { inventoryAuth, isFirebaseConfigured } from "@/turbo-inventory/firebase";
 import { formatCents, parseDollarsToCents, parseQuantity } from "@/turbo-inventory/money";
 import {
@@ -505,7 +506,7 @@ export default function SourcingApp() {
 
   if (!authReady || (user && !loaded && !loadError)) {
     return (
-      <main className="flex min-h-dvh items-center justify-center bg-zinc-50 text-sm text-zinc-400">
+      <main className="flex min-h-dvh items-center justify-center inv-page text-sm text-zinc-400">
         Loading...
       </main>
     );
@@ -514,7 +515,7 @@ export default function SourcingApp() {
   if (!user) {
     if (loadError) {
       return (
-        <main className="mx-auto flex min-h-dvh max-w-lg flex-col justify-center bg-zinc-50 px-4 text-zinc-900">
+        <main className="mx-auto flex min-h-dvh max-w-lg flex-col justify-center inv-page px-4 text-zinc-900">
           <h1 className="text-xl font-semibold">Inventory is offline</h1>
           <p className="mt-3 text-sm leading-6 text-zinc-600">{loadError}</p>
         </main>
@@ -525,7 +526,7 @@ export default function SourcingApp() {
 
   if (loadError) {
     return (
-      <main className="mx-auto flex min-h-dvh max-w-lg flex-col justify-center bg-zinc-50 px-4 text-zinc-900">
+      <main className="mx-auto flex min-h-dvh max-w-lg flex-col justify-center inv-page px-4 text-zinc-900">
         <h1 className="text-xl font-semibold">Inventory is locked</h1>
         <p className="mt-3 text-sm leading-6 text-zinc-600">{loadError}</p>
         <button
@@ -610,7 +611,7 @@ export default function SourcingApp() {
 
   if (step === "add-choice") {
     return (
-      <main className="mx-auto flex min-h-dvh max-w-lg flex-col bg-zinc-50 px-4 pt-[max(1.5rem,env(safe-area-inset-top))] pb-[max(1.5rem,env(safe-area-inset-bottom))] text-zinc-900">
+      <main className="mx-auto flex min-h-dvh max-w-lg flex-col inv-page px-4 pt-[max(1.5rem,env(safe-area-inset-top))] pb-[max(1.5rem,env(safe-area-inset-bottom))] text-zinc-900">
         <div className="flex items-center justify-between">
           <h1 className="text-xl font-semibold">Add product</h1>
           <button
@@ -634,7 +635,7 @@ export default function SourcingApp() {
         <button
           type="button"
           onClick={() => setStep("no-barcode")}
-          className="mt-3 rounded-2xl border border-zinc-300 bg-white py-4 text-base font-medium text-zinc-900"
+          className="inv-ghost mt-3 rounded-2xl py-4 text-base font-medium"
         >
           New pack or promo
         </button>
@@ -686,33 +687,40 @@ export default function SourcingApp() {
   }
 
   return (
-    <main className="min-h-screen bg-gradient-to-b from-sky-50/80 via-zinc-50 to-zinc-100 text-zinc-900">
+    <main className="min-h-screen inv-page text-zinc-900">
       <div className="mx-auto w-full max-w-6xl px-4 sm:px-6 pt-[max(1.5rem,env(safe-area-inset-top))] pb-[calc(7.5rem+env(safe-area-inset-bottom))]">
         <div className="flex items-start justify-between gap-3">
           <div>
             <a
-              href="/dash"
-              className="text-xs font-medium tracking-[0.16em] text-sky-700/70 uppercase"
+              href="/turbo"
+              className="text-xs font-medium tracking-[0.18em] text-stone-500 uppercase"
             >
               ← Dash
             </a>
-            <h1 className="mt-1 text-3xl font-semibold tracking-tight">Stock</h1>
-            <p className="mt-1 text-sm text-zinc-500">
+            <p className="mt-4 text-[11px] font-medium tracking-[0.22em] text-stone-500 uppercase">
+              Stock room
+            </p>
+            <h1
+              className="mt-1 text-4xl tracking-tight sm:text-5xl"
+              style={{ fontFamily: '"Playfair Display", Georgia, serif' }}
+            >
+              Inventory
+            </h1>
+            <p className="mt-2 max-w-xl text-sm leading-6 text-stone-500">
               Shared team stock. Scan in receipts; breaks pull packs.
             </p>
           </div>
-          <button
-            type="button"
-            onClick={() => void signOut(inventoryAuth())}
-            className="shrink-0 rounded-lg px-3 py-2 text-sm text-zinc-500"
-          >
-            Sign out
-          </button>
+          <div className="flex shrink-0 items-center gap-2">
+            <ThemeToggle />
+            <button
+              type="button"
+              onClick={() => void signOut(inventoryAuth())}
+              className="rounded-lg px-3 py-2 text-sm text-zinc-500"
+            >
+              Sign out
+            </button>
+          </div>
         </div>
-        <p className="mt-2 max-w-2xl text-sm leading-6 text-zinc-500">
-          Shared stock for the team. Scan in, and character breaks pull packs
-          from this stack.
-        </p>
 
         {database.shortages.length > 0 && (
           <div className="mt-4 rounded-2xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-900">
@@ -730,16 +738,16 @@ export default function SourcingApp() {
           </div>
         )}
 
-        <dl className="mt-5 grid grid-cols-2 gap-3 sm:gap-4 md:max-w-xl">
-          <div className="rounded-2xl border border-sky-100 bg-white px-4 py-3 shadow-sm shadow-sky-100/60">
-            <dt className="text-xs tracking-wide text-sky-700/60 uppercase">On hand</dt>
-            <dd className="mt-1 text-lg font-semibold tabular-nums text-sky-950">
+        <dl className="inv-ledger mt-6 md:max-w-lg">
+          <div>
+            <dt className="text-[11px] tracking-[0.16em] text-stone-500 uppercase">On hand</dt>
+            <dd className="turbo-num mt-2 text-3xl text-stone-900">
               {unitsOnHand(database.lots)}
             </dd>
           </div>
-          <div className="rounded-2xl border border-emerald-100 bg-white px-4 py-3 shadow-sm shadow-emerald-100/50">
-            <dt className="text-xs tracking-wide text-emerald-700/60 uppercase">Cost of stock</dt>
-            <dd className="mt-1 text-lg font-semibold tabular-nums text-emerald-950">
+          <div>
+            <dt className="text-[11px] tracking-[0.16em] text-stone-500 uppercase">Cost of stock</dt>
+            <dd className="turbo-num mt-2 text-3xl text-stone-900">
               {formatCents(stockCostCents(database.lots))}
             </dd>
           </div>
@@ -761,7 +769,7 @@ export default function SourcingApp() {
               autoCapitalize="off"
               autoCorrect="off"
               spellCheck={false}
-              className="w-full rounded-xl border border-zinc-300 bg-white px-3 py-3 text-base outline-none focus:border-zinc-900"
+              className="inv-search w-full rounded-2xl px-4 py-3 text-base outline-none"
             />
           </label>
         ) : null}
@@ -825,12 +833,12 @@ export default function SourcingApp() {
         />
       </div>
 
-      <div className="fixed inset-x-0 bottom-0 border-t border-sky-100/80 bg-white/95 px-4 sm:px-6 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] backdrop-blur">
+      <div className="inv-bar fixed inset-x-0 bottom-0 px-4 sm:px-6 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
         <div className="mx-auto grid max-w-6xl grid-cols-2 gap-2 sm:gap-3">
           <button
             type="button"
             onClick={openSell}
-            className="rounded-2xl bg-sky-900 py-4 text-base font-medium text-white"
+            className="inv-primary rounded-2xl py-4 text-base font-medium"
           >
             Sell
           </button>
@@ -840,7 +848,7 @@ export default function SourcingApp() {
               setNotice(null);
               setStep("add-choice");
             }}
-            className="rounded-2xl border border-sky-200 bg-white py-4 text-base font-medium text-sky-950"
+            className="inv-ghost rounded-2xl py-4 text-base font-medium"
           >
             Add product
           </button>
@@ -958,14 +966,17 @@ function SignIn() {
   };
 
   return (
-    <main className="min-h-dvh bg-zinc-50 text-zinc-900">
+    <main className="min-h-dvh inv-page text-zinc-900">
       <form
         onSubmit={submit}
         className="mx-auto flex min-h-dvh max-w-lg flex-col px-4 pt-[max(1.5rem,env(safe-area-inset-top))] pb-[max(1.5rem,env(safe-area-inset-bottom))]"
       >
-        <p className="text-xs font-medium tracking-[0.16em] text-zinc-400 uppercase">
-          Inventory
-        </p>
+        <div className="flex items-start justify-between gap-3">
+          <p className="text-xs font-medium tracking-[0.16em] text-zinc-400 uppercase">
+            Inventory
+          </p>
+          <ThemeToggle />
+        </div>
         <h1 className="mt-1 text-3xl font-semibold tracking-tight">Sign in</h1>
         <p className="mt-2 text-sm leading-6 text-zinc-500">
           Use the email and password you added in Firebase. This phone stays signed in.
@@ -1121,7 +1132,7 @@ function ReceiptForm({
   };
 
   return (
-    <main className="min-h-screen bg-zinc-50 text-zinc-900">
+    <main className="min-h-screen inv-page text-zinc-900">
       <form
         onSubmit={submit}
         className="mx-auto flex min-h-dvh max-w-lg flex-col px-4 pt-[max(1.5rem,env(safe-area-inset-top))] pb-[max(1.5rem,env(safe-area-inset-bottom))]"
@@ -1403,7 +1414,7 @@ function ProductStack({
   };
 
   return (
-    <li className="relative flex h-full flex-col rounded-2xl border border-sky-100/90 bg-white p-4 shadow-sm shadow-sky-100/40">
+    <li className="inv-card relative flex h-full flex-col rounded-2xl p-4">
       <div className="absolute top-3 right-3" ref={menuRef}>
         <button
           type="button"
@@ -1411,7 +1422,7 @@ function ProductStack({
           aria-haspopup="menu"
           aria-expanded={menuOpen}
           onClick={() => setMenuOpen((open) => !open)}
-          className="flex size-10 items-center justify-center rounded-lg text-zinc-500 hover:bg-zinc-50 hover:text-zinc-800"
+          className="flex size-10 items-center justify-center rounded-lg text-zinc-500 hover:bg-[#efe8db] hover:text-zinc-800"
         >
           <MoreVertical className="size-5" />
         </button>
@@ -1427,7 +1438,7 @@ function ProductStack({
                 setMenuOpen(false);
                 onPrint();
               }}
-              className="block w-full px-3 py-2.5 text-left text-sm text-zinc-800 hover:bg-zinc-50"
+              className="block w-full px-3 py-2.5 text-left text-sm text-zinc-800 hover:bg-[#efe8db]"
             >
               Print barcode
             </button>
@@ -1435,7 +1446,7 @@ function ProductStack({
         ) : null}
       </div>
       <div className="flex items-start gap-3 pr-8">
-        <div className="flex size-20 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-sky-50 ring-1 ring-sky-100">
+        <div className="inv-well flex size-20 shrink-0 items-center justify-center overflow-hidden rounded-xl">
           {(editing ? draftImage : imageUrl) && !imageBroken ? (
             // eslint-disable-next-line @next/next/no-img-element
             <img
@@ -1445,7 +1456,7 @@ function ProductStack({
               onError={() => setImageBroken(true)}
             />
           ) : (
-            <span className="text-[10px] tracking-wide text-sky-700/40 uppercase">
+            <span className="text-[10px] tracking-wide text-stone-400 uppercase">
               No img
             </span>
           )}
@@ -1457,7 +1468,7 @@ function ProductStack({
               ariaLabel={`Name for ${barcode}`}
               focus
               onChange={(event) => setDraftName(event.target.value)}
-              className="w-full rounded-lg border border-zinc-300 bg-white px-2 py-1.5 text-base font-semibold leading-snug outline-none focus:border-sky-700 sm:text-lg"
+              className="inv-search w-full rounded-lg px-2 py-1.5 text-base font-semibold leading-snug outline-none sm:text-lg"
             />
           ) : (
             <button
@@ -1475,14 +1486,14 @@ function ProductStack({
             <button
               type="button"
               onClick={startEdit}
-              className="text-xs font-medium text-sky-800/70 underline"
+              className="text-xs font-medium text-stone-600 underline"
             >
               Edit details
             </button>
             <button
               type="button"
               onClick={onAddStock}
-              className="text-xs font-medium text-sky-800/70 underline"
+              className="text-xs font-medium text-stone-600 underline"
             >
               Add stock
             </button>
@@ -1504,7 +1515,7 @@ function ProductStack({
         </div>
       </div>
       {editing && (
-        <div className="mt-3 rounded-xl bg-zinc-50 px-3 py-3">
+        <div className="mt-3 rounded-xl inv-lot px-3 py-3">
           <label className="block text-xs text-zinc-500">
             Picture
             <input
@@ -1570,7 +1581,7 @@ function ProductStack({
       )}
       <p
         className={`mt-3 text-sm font-medium ${
-          onHand < 0 ? "text-red-700" : "text-sky-950/80"
+          onHand < 0 ? "text-red-700" : "text-stone-700"
         }`}
       >
         {onHand < 0 ? `shortage · ${onHand} on hand` : `${onHand} on hand`}
@@ -1767,7 +1778,7 @@ function SellStock({
   };
 
   return (
-    <main className="min-h-dvh bg-zinc-50 text-zinc-900">
+    <main className="min-h-dvh inv-page text-zinc-900">
       <div className="mx-auto max-w-lg px-4 pt-[max(1.5rem,env(safe-area-inset-top))] pb-[max(1.5rem,env(safe-area-inset-bottom))]">
         <div className="flex items-center justify-between">
           <h1 className="text-xl font-semibold">Sell</h1>
@@ -1818,14 +1829,14 @@ function SellStock({
             {matches.map((product) => {
               const open = picked === product.barcode;
               return (
-                <li key={product.barcode} className="rounded-2xl border border-zinc-200 bg-white">
+                <li key={product.barcode} className="inv-card rounded-2xl">
                   <button
                     type="button"
                     aria-expanded={open}
                     onClick={() => pick(product.barcode)}
                     className="flex w-full items-center gap-3 p-3 text-left"
                   >
-                    <span className="flex size-12 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-zinc-50">
+                    <span className="flex size-12 shrink-0 items-center justify-center overflow-hidden rounded-lg inv-well">
                       {product.imageUrl ? (
                         // eslint-disable-next-line @next/next/no-img-element
                         <img src={product.imageUrl} alt="" className="size-full object-contain" />
@@ -1887,7 +1898,7 @@ function SellStock({
                       {error ? <p className="text-xs text-red-600">{error}</p> : null}
                       <button
                         type="submit"
-                        className="w-full rounded-xl bg-sky-900 py-3 text-sm font-medium text-white"
+                        className="inv-primary w-full rounded-xl py-3 text-sm font-medium"
                       >
                         Sell and remove from stock
                       </button>
@@ -2037,14 +2048,14 @@ function SoldList({
 
   return (
     <section className="mt-8">
-      <h2 className="text-sm font-medium tracking-wide text-sky-800/50 uppercase">Sold</h2>
+      <h2 className="text-sm font-medium tracking-[0.16em] text-stone-500 uppercase">Sold</h2>
       <ul className="mt-3 grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
         {groups.map((group) => (
           <li
             key={group.stream}
-            className="rounded-2xl border border-sky-100/90 bg-white p-4 shadow-sm shadow-sky-100/30"
+            className="inv-card rounded-2xl p-4"
           >
-            <p className="font-medium text-sky-950">{group.stream}</p>
+            <p className="font-medium text-stone-900">{group.stream}</p>
             <ul className="mt-2 space-y-2">
               {group.sales.map((sale) => (
                 <li key={sale.id} className="flex items-start justify-between gap-3 text-sm">
@@ -2123,7 +2134,7 @@ function LotRow({
   };
 
   return (
-    <li className="rounded-xl bg-sky-50/70 px-3 py-3 ring-1 ring-sky-100/80">
+    <li className="inv-lot rounded-xl px-3 py-3">
       {editing ? (
         <div className="space-y-2">
           <label className="block text-xs text-zinc-500">
@@ -2231,7 +2242,7 @@ function LotRow({
               <button
                 type="button"
                 onClick={() => setEditing(true)}
-                className="min-h-11 rounded-lg px-3 py-2 text-sm font-medium text-sky-800/70"
+                className="min-h-11 rounded-lg px-3 py-2 text-sm font-medium text-stone-600"
               >
                 Edit
               </button>
@@ -2316,7 +2327,7 @@ function NoBarcodeForm({
   };
 
   return (
-    <main className="min-h-screen bg-zinc-50 text-zinc-900">
+    <main className="min-h-screen inv-page text-zinc-900">
       <form
         onSubmit={submit}
         className="mx-auto flex min-h-dvh max-w-lg flex-col px-4 pt-[max(1.5rem,env(safe-area-inset-top))] pb-[max(1.5rem,env(safe-area-inset-bottom))]"

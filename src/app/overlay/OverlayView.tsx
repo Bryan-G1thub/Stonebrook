@@ -38,7 +38,7 @@ export default function OverlayView() {
       <div className="inline-flex gap-5 rounded-2xl bg-black/65 px-5 py-4 text-white shadow-[0_8px_32px_rgba(0,0,0,0.45)] backdrop-blur-sm">
         <div>
           <p className="text-xs font-semibold tracking-[0.18em] text-white/70 uppercase">
-            Stream
+            Net profit
           </p>
           <p
             className={`mt-1 text-4xl font-extrabold tabular-nums tracking-tight ${
@@ -51,7 +51,7 @@ export default function OverlayView() {
         </div>
         <div>
           <p className="text-xs font-semibold tracking-[0.18em] text-white/70 uppercase">
-            {overlay.roundName}
+            {overlay.roundName} net profit
           </p>
           <p
             className={`mt-1 text-4xl font-extrabold tabular-nums tracking-tight ${

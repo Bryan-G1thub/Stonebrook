@@ -23,6 +23,7 @@ export default function BreakStockPicker({
 }) {
   const [database, setDatabase] = useState<InventoryDatabase | null>(null);
   const [query, setQuery] = useState("");
+  const [searchOpen, setSearchOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [dropActive, setDropActive] = useState(false);
@@ -168,14 +169,38 @@ export default function BreakStockPicker({
         )}
       </div>
 
-      {live && (
+      {live && !searchOpen && (
+        <button
+          type="button"
+          onClick={() => setSearchOpen(true)}
+          className="mt-4 rounded-xl border border-zinc-300 bg-white px-3 py-2 text-sm text-zinc-700"
+        >
+          Search inventory
+        </button>
+      )}
+
+      {live && searchOpen && (
         <>
-          <input
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-            placeholder="Search name, UPC, or SKU"
-            className="mt-4 w-full rounded-xl border border-zinc-300 bg-white px-3 py-2.5 text-sm outline-none focus:border-zinc-900"
-          />
+          <div className="mt-4 flex gap-2">
+            <input
+              autoFocus
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+              placeholder="Search name, UPC, or SKU"
+              className="min-w-0 flex-1 rounded-xl border border-zinc-300 bg-white px-3 py-2.5 text-sm outline-none focus:border-zinc-900"
+            />
+            <button
+              type="button"
+              onClick={() => {
+                setSearchOpen(false);
+                setQuery("");
+              }}
+              className="rounded-xl px-3 py-2 text-sm text-zinc-500"
+            >
+              Close
+            </button>
+          </div>
+          {query.trim() ? (
           <ul className="mt-2 max-h-64 space-y-1 overflow-auto">
             {database && products.length === 0 ? (
               <li className="px-1 py-2 text-sm text-zinc-400">
@@ -220,6 +245,7 @@ export default function BreakStockPicker({
               })
             )}
           </ul>
+          ) : null}
         </>
       )}
     </section>

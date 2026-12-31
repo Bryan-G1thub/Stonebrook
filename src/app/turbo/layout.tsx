@@ -1,8 +1,9 @@
 import type { Metadata, Viewport } from "next";
 import { DashAuthProvider } from "@/dash/auth";
+import { TurboThemeProvider } from "@/dash/theme";
 
 export const metadata: Metadata = {
-  title: "Dash",
+  title: "Turbo TCG",
   robots: { index: false, follow: false },
 };
 
@@ -17,5 +18,9 @@ export default function DashLayout({
 }: Readonly<{
   children: React.ReactNode;
 }>) {
-  return <DashAuthProvider>{children}</DashAuthProvider>;
+  return (
+    <TurboThemeProvider>
+      <DashAuthProvider>{children}</DashAuthProvider>
+    </TurboThemeProvider>
+  );
 }
