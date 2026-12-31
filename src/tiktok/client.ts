@@ -252,6 +252,7 @@ async function fetchOrderWindow(
   startSec: number,
   endSec: number | null,
   channel: TikTokChannel,
+  timeField: "create_time" | "update_time" = "create_time",
 ) {
   const byId = new Map<string, TikTokRawOrder>();
   let page_token: string | undefined;
@@ -260,7 +261,7 @@ async function fetchOrderWindow(
   for (let i = 0; i < 80; i++) {
     const q: Record<string, string | number> = {
       page_size: 100,
-      sort_field: "create_time",
+      sort_field: timeField,
       sort_order: "ASC",
     };
     if (page_token) q.page_token = page_token;
@@ -269,9 +270,13 @@ async function fetchOrderWindow(
       "/order/202309/orders/search",
       tokens,
       q,
-      endSec
-        ? { create_time_ge: startSec, create_time_lt: endSec }
-        : { create_time_ge: startSec },
+      timeField === "update_time"
+        ? endSec
+          ? { update_time_ge: startSec, update_time_lt: endSec }
+          : { update_time_ge: startSec }
+        : endSec
+          ? { create_time_ge: startSec, create_time_lt: endSec }
+          : { create_time_ge: startSec },
       channel,
     )) as {
       orders?: Array<TikTokRawOrder & { order_id?: string }>;
@@ -297,29 +302,21 @@ export async function fetchOrdersSinceDetailed(
   channel: TikTokChannel = "tiktok",
 ) {
   const first = await fetchOrderWindow(tokens, sec, null, channel);
-  if (first.totalCount == null || first.orders.length >= first.totalCount) {
-    return first;
-  }
-
-  // TikTok search can stop paging before total_count; pull the same range in slices.
-  const endSec = Math.floor(Date.now() / 1000) + 60;
-  const byId = new Map(first.orders.map((order) => [order.id, order]));
-  let pages = first.pages;
-  const slice = 30 * 60;
-  for (let start = sec; start < endSec; start += slice) {
-    const window = await fetchOrderWindow(
-      tokens,
-      start,
-      Math.min(endSec, start + slice),
-      channel,
-    );
-    pages += window.pages;
-    for (const order of window.orders) byId.set(order.id, order);
-  }
+  const updated = await fetchOrderWindow(
+    tokens,
+    sec,
+    null,
+    channel,
+    "update_time",
+  );
+  const merged = new Map(first.orders.map((order) => [order.id, order]));
+  for (const order of updated.orders) merged.set(order.id, order);
   return {
-    orders: [...byId.values()],
-    totalCount: Math.max(first.totalCount, byId.size),
-    pages,
+    orders: [...merged.values()],
+    totalCount:
+      Math.max(first.totalCount || 0, updated.totalCount || 0, merged.size) ||
+      null,
+    pages: first.pages + updated.pages,
   };
 }
 

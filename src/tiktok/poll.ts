@@ -55,10 +55,14 @@ export async function runTikTokPoll() {
     });
     const orderCount = Object.keys(result?.stream.orders ?? stream.orders).length;
 
+    const newestFetched = list.reduce(
+      (max, order) => Math.max(max, Number(order.create_time) || 0),
+      0,
+    );
     const fetchNote =
       fetched.totalCount != null
-        ? `fetched ${list.length}/${fetched.totalCount} since ${since}`
-        : `fetched ${list.length} since ${since}`;
+        ? `fetched ${list.length}/${fetched.totalCount} since ${since} newest ${newestFetched}`
+        : `fetched ${list.length} since ${since} newest ${newestFetched}`;
     const msg = result?.ended
       ? `stream auto-ended after ${STREAM_IDLE_MINUTES} min idle`
       : `ok · ${orderCount} orders · ${fetchNote}`;
