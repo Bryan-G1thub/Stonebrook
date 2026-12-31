@@ -46,13 +46,19 @@ export async function runTikTokPoll() {
     const since = Math.floor(stream.start / 1000) - 60;
     const fetched = await fetchOrdersSinceDetailed(refreshed.tokens, since);
     const list = fetched.orders;
-    const result = await commitStreamPoll(stream.id, list);
+    const storedCount = Object.keys(stream.orders).length;
+    const incompleteFetch =
+      list.length < storedCount ||
+      (fetched.totalCount != null && list.length < fetched.totalCount);
+    const result = await commitStreamPoll(stream.id, list, {
+      skipIdle: incompleteFetch,
+    });
     const orderCount = Object.keys(result?.stream.orders ?? stream.orders).length;
 
     const fetchNote =
       fetched.totalCount != null
-        ? `fetched ${list.length}/${fetched.totalCount}`
-        : `fetched ${list.length}`;
+        ? `fetched ${list.length}/${fetched.totalCount} since ${since}`
+        : `fetched ${list.length} since ${since}`;
     const msg = result?.ended
       ? `stream auto-ended after ${STREAM_IDLE_MINUTES} min idle`
       : `ok · ${orderCount} orders · ${fetchNote}`;

@@ -250,7 +250,7 @@ export async function fetchOrdersSince(
 async function fetchOrderWindow(
   tokens: TikTokTokens,
   startSec: number,
-  endSec: number,
+  endSec: number | null,
   channel: TikTokChannel,
 ) {
   const byId = new Map<string, TikTokRawOrder>();
@@ -269,7 +269,9 @@ async function fetchOrderWindow(
       "/order/202309/orders/search",
       tokens,
       q,
-      { create_time_ge: startSec, create_time_lt: endSec },
+      endSec
+        ? { create_time_ge: startSec, create_time_lt: endSec }
+        : { create_time_ge: startSec },
       channel,
     )) as {
       orders?: Array<TikTokRawOrder & { order_id?: string }>;
@@ -294,13 +296,13 @@ export async function fetchOrdersSinceDetailed(
   sec: number,
   channel: TikTokChannel = "tiktok",
 ) {
-  const endSec = Math.floor(Date.now() / 1000) + 60;
-  const first = await fetchOrderWindow(tokens, sec, endSec, channel);
+  const first = await fetchOrderWindow(tokens, sec, null, channel);
   if (first.totalCount == null || first.orders.length >= first.totalCount) {
     return first;
   }
 
   // TikTok search can stop paging before total_count; pull the same range in slices.
+  const endSec = Math.floor(Date.now() / 1000) + 60;
   const byId = new Map(first.orders.map((order) => [order.id, order]));
   let pages = first.pages;
   const slice = 30 * 60;
@@ -316,7 +318,7 @@ export async function fetchOrdersSinceDetailed(
   }
   return {
     orders: [...byId.values()],
-    totalCount: first.totalCount,
+    totalCount: Math.max(first.totalCount, byId.size),
     pages,
   };
 }

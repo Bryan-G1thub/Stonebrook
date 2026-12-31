@@ -162,7 +162,11 @@ export async function listRecentStreams(limit = 40): Promise<BreakStream[]> {
  * Ingest fetched orders into the latest copy of the stream, drop anything
  * after the idle window, and move pre-entered packs onto their break.
  */
-export async function commitStreamPoll(streamId: string, list: TikTokRawOrder[]) {
+export async function commitStreamPoll(
+  streamId: string,
+  list: TikTokRawOrder[],
+  opts?: { skipIdle?: boolean },
+) {
   const db = adminDb();
   const ref = streamsCol().doc(streamId);
   const stockRef = db.doc(`workspaces/${workspaceId()}/inventory/stock`);
@@ -176,7 +180,9 @@ export async function commitStreamPoll(streamId: string, list: TikTokRawOrder[])
     if (stream.status !== "live" || stream.deletedAt) return null;
 
     let ingested = ingestOrders(stream, list);
-    const idleEnd = streamIdleEnd(stream, ingested.orders);
+    const idleEnd = opts?.skipIdle
+      ? null
+      : streamIdleEnd(stream, ingested.orders);
     if (idleEnd != null) {
       ingested = ingestOrders(
         stream,
