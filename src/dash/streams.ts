@@ -28,6 +28,7 @@ import {
   normalizePackPrices,
   parseStream,
 } from "./streamParse";
+import { packedOrdersJson, packedRoundsJson } from "./streamPack";
 import { PRESET_COSTS } from "./streamTypes";
 import { restoreBreakUnits } from "@/turbo-inventory/breakStock";
 import { transactDatabase } from "@/turbo-inventory/storage";
@@ -74,8 +75,31 @@ export type TikTokUiStatus = {
   orderCount: number | null;
 };
 
+export type TikTokChannelUiStatus = {
+  connected: boolean;
+  shopName: string | null;
+};
+
+function readTikTokChannel(value: unknown): TikTokChannelUiStatus {
+  const data = (value || {}) as Record<string, unknown>;
+  return {
+    connected: data.connected === true,
+    shopName: typeof data.shopName === "string" ? data.shopName : null,
+  };
+}
+
 export function watchTikTokStatus(
   onData: (status: TikTokUiStatus) => void,
+  onError?: (error: Error) => void,
+): Unsubscribe {
+  return watchTikTokChannels((channels) => onData(channels.tiktok), onError);
+}
+
+export function watchTikTokChannels(
+  onData: (status: {
+    tiktok: TikTokUiStatus;
+    tiktok2: TikTokChannelUiStatus;
+  }) => void,
   onError?: (error: Error) => void,
 ): Unsubscribe {
   return onSnapshot(
@@ -83,16 +107,19 @@ export function watchTikTokStatus(
     (snap) => {
       const tiktok = (snap.data()?.tiktok || {}) as Record<string, unknown>;
       onData({
-        connected: tiktok.connected === true,
-        shopName: typeof tiktok.shopName === "string" ? tiktok.shopName : null,
-        lastPollAt:
-          typeof tiktok.lastPollAt === "number" ? tiktok.lastPollAt : null,
-        lastPollOk:
-          typeof tiktok.lastPollOk === "boolean" ? tiktok.lastPollOk : null,
-        lastPollMsg:
-          typeof tiktok.lastPollMsg === "string" ? tiktok.lastPollMsg : "idle",
-        orderCount:
-          typeof tiktok.orderCount === "number" ? tiktok.orderCount : null,
+        tiktok: {
+          connected: tiktok.connected === true,
+          shopName: typeof tiktok.shopName === "string" ? tiktok.shopName : null,
+          lastPollAt:
+            typeof tiktok.lastPollAt === "number" ? tiktok.lastPollAt : null,
+          lastPollOk:
+            typeof tiktok.lastPollOk === "boolean" ? tiktok.lastPollOk : null,
+          lastPollMsg:
+            typeof tiktok.lastPollMsg === "string" ? tiktok.lastPollMsg : "idle",
+          orderCount:
+            typeof tiktok.orderCount === "number" ? tiktok.orderCount : null,
+        },
+        tiktok2: readTikTokChannel(snap.data()?.tiktok2),
       });
     },
     (error) => onError?.(error),
@@ -302,7 +329,10 @@ export function watchStream(
       if (stream.rounds.length === 0) {
         stream = ensureRoundOne(stream);
         await updateDoc(streamRef(streamId), {
-          rounds: stream.rounds,
+          ordersJson: packedOrdersJson(stream.orders),
+          roundsJson: packedRoundsJson(stream.rounds),
+          orders: deleteField(),
+          rounds: deleteField(),
         }).catch(() => {});
       }
       onData(stream);
@@ -321,8 +351,10 @@ async function writeStream(stream: BreakStream) {
       feePct: stream.feePct,
       status: stream.status,
       packPrices: stream.packPrices || emptyPackPrices(),
-      rounds: stream.rounds,
-      orders: stream.orders,
+      ordersJson: packedOrdersJson(stream.orders),
+      roundsJson: packedRoundsJson(stream.rounds),
+      orders: deleteField(),
+      rounds: deleteField(),
       manual: stream.manual,
       updatedAt: serverTimestamp(),
     },
@@ -415,7 +447,16 @@ export async function startStream(startedAt?: number | null) {
   };
 
   await setDoc(streamRef(stream.id), {
-    ...stream,
+    name: stream.name,
+    start: stream.start,
+    end: stream.end,
+    feePct: stream.feePct,
+    status: stream.status,
+    deletedAt: stream.deletedAt,
+    packPrices: stream.packPrices,
+    ordersJson: packedOrdersJson(stream.orders),
+    roundsJson: packedRoundsJson(stream.rounds),
+    manual: stream.manual,
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
   });

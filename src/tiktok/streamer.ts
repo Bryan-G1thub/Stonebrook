@@ -13,6 +13,7 @@ import {
 import { SPINS_PER_BREAK } from "@/dash/orderKind";
 import { normalizePackSkus } from "@/dash/packSkuMap";
 import { summarizeStream } from "@/dash/streamCalc";
+import { packedOrdersJson, packedRoundsJson } from "@/dash/streamPack";
 import {
   ensurePresetCostLines,
   newId,
@@ -301,7 +302,15 @@ export async function setLiveBreakPacks(
         }
         tx.set(
           streamRef,
-          { nextBreak: draft, activeAt, updatedAt: FieldValue.serverTimestamp() },
+          {
+            ordersJson: packedOrdersJson(live.orders),
+            roundsJson: packedRoundsJson(live.rounds),
+            orders: FieldValue.delete(),
+            rounds: FieldValue.delete(),
+            nextBreak: draft,
+            activeAt,
+            updatedAt: FieldValue.serverTimestamp(),
+          },
           { merge: true },
         );
         return { ...live, nextBreak: draft, activeAt };
@@ -332,7 +341,10 @@ export async function setLiveBreakPacks(
     tx.set(
       streamRef,
       {
-        rounds,
+        ordersJson: packedOrdersJson(live.orders),
+        roundsJson: packedRoundsJson(rounds),
+        orders: FieldValue.delete(),
+        rounds: FieldValue.delete(),
         nextBreak,
         activeAt,
         updatedAt: FieldValue.serverTimestamp(),
@@ -388,7 +400,10 @@ export async function setLiveBreakCost(roundId: string, amount: number) {
   );
   await ref.set(
     {
-      rounds,
+      ordersJson: packedOrdersJson(stream.orders),
+      roundsJson: packedRoundsJson(rounds),
+      orders: FieldValue.delete(),
+      rounds: FieldValue.delete(),
       updatedAt: FieldValue.serverTimestamp(),
     },
     { merge: true },
@@ -542,7 +557,10 @@ export async function setLiveBreakProduct(input: {
     tx.set(
       streamRef,
       {
-        rounds,
+        ordersJson: packedOrdersJson(live.orders),
+        roundsJson: packedRoundsJson(rounds),
+        orders: FieldValue.delete(),
+        rounds: FieldValue.delete(),
         activeAt: Date.now(),
         updatedAt: FieldValue.serverTimestamp(),
       },

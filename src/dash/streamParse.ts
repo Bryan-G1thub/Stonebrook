@@ -1,3 +1,4 @@
+import { streamOrdersFromData, streamRoundsFromData } from "./streamPack";
 import {
   PRESET_COSTS,
   type BreakStream,
@@ -302,21 +303,19 @@ export function parseStream(
   data: Record<string, unknown>,
 ): BreakStream {
   const status = data.status === "ended" || data.end != null ? "ended" : "live";
-  const rounds = Array.isArray(data.rounds)
-    ? data.rounds
-        .map((item) =>
-          item && typeof item === "object"
-            ? parseRound(item as Record<string, unknown>)
-            : null,
-        )
-        .filter((item): item is Round => !!item)
-    : [];
+  const rawRounds = streamRoundsFromData(data);
+  const rounds = rawRounds
+    .map((item) =>
+      item && typeof item === "object"
+        ? parseRound(item as Record<string, unknown>)
+        : null,
+    )
+    .filter((item): item is Round => !!item);
 
   const orders: Record<string, StreamOrder> = {};
-  if (data.orders && typeof data.orders === "object") {
-    for (const [key, value] of Object.entries(
-      data.orders as Record<string, unknown>,
-    )) {
+  const rawOrders = streamOrdersFromData(data);
+  if (rawOrders) {
+    for (const [key, value] of Object.entries(rawOrders)) {
       if (!value || typeof value !== "object") continue;
       const order = parseOrder(value as Record<string, unknown>);
       if (order) orders[key] = order;

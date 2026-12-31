@@ -7,6 +7,11 @@ import { normalizePackSkus } from "@/dash/packSkuMap";
 import { summarizeStream } from "@/dash/streamCalc";
 import { streamIdleEnd } from "@/dash/streamIdle";
 import type { BreakStream } from "@/dash/streamTypes";
+import {
+  packedOrdersJson,
+  packedRoundsJson,
+  streamCollectionsNeedPack,
+} from "@/dash/streamPack";
 import { parseStream, streamerCountLines } from "@/dash/streamParse";
 import { turboWorkspaceId } from "@/dash/workspace";
 import { inventoryPayload, parseDatabase } from "@/turbo-inventory/parse";
@@ -79,6 +84,25 @@ export async function saveTikTokTokens(
   );
 }
 
+export async function getTikTok2Status(): Promise<{
+  connected: boolean;
+  shopName: string | null;
+}> {
+  const [tokens, meta] = await Promise.all([
+    loadTikTokTokens("tiktok2"),
+    metaRef().get(),
+  ]);
+  const tiktok2 = (meta.data()?.tiktok2 || {}) as Record<string, unknown>;
+  return {
+    connected: Boolean(tokens) || tiktok2.connected === true,
+    shopName:
+      (typeof tiktok2.shopName === "string" && tiktok2.shopName) ||
+      tokens?.shop_name ||
+      tokens?.seller ||
+      null,
+  };
+}
+
 export async function getPollStatus(): Promise<PollStatus> {
   const [tokens, meta] = await Promise.all([loadTikTokTokens(), metaRef().get()]);
   const tiktok = (meta.data()?.tiktok || {}) as Record<string, unknown>;
@@ -146,7 +170,9 @@ export async function commitStreamPoll(streamId: string, list: TikTokRawOrder[])
   const result = await db.runTransaction(async (tx) => {
     const snap = await tx.get(ref);
     if (!snap.exists) return null;
-    const stream = parseStream(snap.id, snap.data() as Record<string, unknown>);
+    const raw = snap.data() as Record<string, unknown>;
+    const stream = parseStream(snap.id, raw);
+    const needsPack = streamCollectionsNeedPack(raw);
     if (stream.status !== "live" || stream.deletedAt) return null;
 
     let ingested = ingestOrders(stream, list);
@@ -213,12 +239,18 @@ export async function commitStreamPoll(streamId: string, list: TikTokRawOrder[])
       }
     }
 
+    const packed = {
+      ordersJson: packedOrdersJson(orders),
+      roundsJson: packedRoundsJson(rounds),
+      orders: FieldValue.delete(),
+      rounds: FieldValue.delete(),
+    };
+
     if (idleEnd != null) {
       tx.set(
         ref,
         {
-          orders,
-          rounds,
+          ...packed,
           nextBreak: null,
           status: "ended",
           end: idleEnd,
@@ -244,16 +276,20 @@ export async function commitStreamPoll(streamId: string, list: TikTokRawOrder[])
       return { stream: ended, changed: true, ended: true };
     }
 
-    if (changed) {
+    if (changed || needsPack) {
       tx.set(
         ref,
-        { orders, rounds, nextBreak, updatedAt: FieldValue.serverTimestamp() },
+        {
+          ...packed,
+          nextBreak,
+          updatedAt: FieldValue.serverTimestamp(),
+        },
         { merge: true },
       );
     }
     return {
       stream: { ...stream, orders, rounds, nextBreak },
-      changed,
+      changed: changed || needsPack,
       ended: false,
     };
   });
