@@ -66,6 +66,7 @@ async function tokenCall(
 export async function exchangeAuthCode(
   code: string,
   channel: TikTokChannel = "tiktok",
+  avoidShopCipher?: string,
 ): Promise<TikTokTokens> {
   const d = await tokenCall(
     {
@@ -91,8 +92,17 @@ export async function exchangeAuthCode(
   )) as {
     shops?: { cipher: string; name: string }[];
   };
-  const shop = (shops.shops || [])[0];
-  if (!shop) throw new Error("No shop authorized for this app");
+  const list = shops.shops || [];
+  const shop = avoidShopCipher
+    ? list.find((item) => item.cipher !== avoidShopCipher) || null
+    : list[0];
+  if (!shop) {
+    throw new Error(
+      avoidShopCipher
+        ? "That TikTok login is the Breaks shop. Sign into the Auctions shop and connect again."
+        : "No shop authorized for this app",
+    );
+  }
   tokens = {
     ...tokens,
     shop_cipher: shop.cipher,

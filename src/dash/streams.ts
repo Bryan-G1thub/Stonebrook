@@ -8,6 +8,7 @@ import {
   onSnapshot,
   orderBy,
   query,
+  runTransaction,
   serverTimestamp,
   setDoc,
   updateDoc,
@@ -30,8 +31,15 @@ import {
 } from "./streamParse";
 import { packedOrdersJson, packedRoundsJson } from "./streamPack";
 import { PRESET_COSTS } from "./streamTypes";
+import { normalizePackSkus } from "./packSkuMap";
 import { restoreBreakUnits } from "@/turbo-inventory/breakStock";
-import { transactDatabase } from "@/turbo-inventory/storage";
+import { applyBreakPacks } from "@/tiktok/breakPacks";
+import { inventoryPayload, parseDatabase } from "@/turbo-inventory/parse";
+import {
+  cacheDatabaseLocally,
+  sharedStockRef,
+  transactDatabase,
+} from "@/turbo-inventory/storage";
 
 export { parseStream } from "./streamParse";
 export type { BreakStream, StreamSummary } from "./streamTypes";
@@ -86,6 +94,58 @@ function readTikTokChannel(value: unknown): TikTokChannelUiStatus {
     connected: data.connected === true,
     shopName: typeof data.shopName === "string" ? data.shopName : null,
   };
+}
+
+export type TikTok2BoardSale = {
+  id: string;
+  buyer: string;
+  amount: number;
+  status: string;
+  created: number;
+  productName: string | null;
+};
+
+export type TikTok2Board = {
+  orders: TikTok2BoardSale[];
+  lastPollAt: number | null;
+  lastPollOk: boolean | null;
+  lastPollMsg: string;
+};
+
+export function watchTikTok2Board(
+  onData: (board: TikTok2Board) => void,
+  onError?: (error: Error) => void,
+): Unsubscribe {
+  return onSnapshot(
+    metaDoc(),
+    (snap) => {
+      const raw = (snap.data()?.tiktok2Board || {}) as Record<string, unknown>;
+      let orders: TikTok2BoardSale[] = [];
+      if (typeof raw.ordersJson === "string" && raw.ordersJson) {
+        try {
+          const parsed = JSON.parse(raw.ordersJson) as unknown;
+          if (Array.isArray(parsed)) {
+            orders = parsed.filter(
+              (item): item is TikTok2BoardSale =>
+                !!item &&
+                typeof item === "object" &&
+                typeof (item as TikTok2BoardSale).id === "string",
+            );
+          }
+        } catch {
+          orders = [];
+        }
+      }
+      onData({
+        orders,
+        lastPollAt: typeof raw.lastPollAt === "number" ? raw.lastPollAt : null,
+        lastPollOk: typeof raw.lastPollOk === "boolean" ? raw.lastPollOk : null,
+        lastPollMsg:
+          typeof raw.lastPollMsg === "string" ? raw.lastPollMsg : "idle",
+      });
+    },
+    (error) => onError?.(error),
+  );
 }
 
 export function watchTikTokStatus(
@@ -228,9 +288,17 @@ export function formatStreamWhen(start: number, end: number | null) {
 
 async function loadAllStreamSummaries(): Promise<StreamSummary[]> {
   const snap = await getDocs(query(streamsCol(), orderBy("start", "desc")));
-  return snap.docs.map((item) =>
-    summarizeStream(ensureRoundOne(parseStream(item.id, item.data()))),
-  );
+  const streams: StreamSummary[] = [];
+  for (const item of snap.docs) {
+    try {
+      streams.push(
+        summarizeStream(ensureRoundOne(parseStream(item.id, item.data()))),
+      );
+    } catch (error) {
+      console.error("[streams] skip unreadable stream", item.id, error);
+    }
+  }
+  return streams;
 }
 
 /** Drop soft-deletes older than 7 days. Safe to call on page load. */
@@ -243,7 +311,12 @@ export async function purgeExpiredDeletedStreams(
     (stream) => isTrashed(stream) && (stream.deletedAt as number) < cutoff,
   );
   if (expired.length === 0) return all;
-  await Promise.all(expired.map((stream) => deleteDoc(streamRef(stream.id))));
+  try {
+    await Promise.all(expired.map((stream) => deleteDoc(streamRef(stream.id))));
+  } catch (error) {
+    console.error("[streams] trash purge", error);
+    return all;
+  }
   const gone = new Set(expired.map((stream) => stream.id));
   return all.filter((stream) => !gone.has(stream.id));
 }
@@ -356,6 +429,8 @@ async function writeStream(stream: BreakStream) {
       orders: deleteField(),
       rounds: deleteField(),
       manual: stream.manual,
+      nextBreak: stream.nextBreak ?? null,
+      autoEnded: stream.autoEnded ?? false,
       updatedAt: serverTimestamp(),
     },
     { merge: true },
@@ -486,29 +561,50 @@ export async function endStream(streamId: string) {
   return end;
 }
 
-/** Reopen an auto-ended or stopped stream so TikTok polling can catch up. */
-export async function resumeStream(streamId: string) {
+/**
+ * Close a stream at a chosen time and drop orders/rounds after that moment.
+ * Used when End was clicked late and later shop sales should not stay on the show.
+ */
+export async function setStreamEnd(streamId: string, endedAt: number) {
   const stream = await getStream(streamId);
   if (!stream || isTrashed(stream)) return null;
-  const live = (await listStreams()).find((item) => item.status === "live");
-  if (live && live.id !== streamId) {
-    throw new Error("Another stream is already live");
-  }
   const now = Date.now();
-  await updateDoc(streamRef(streamId), {
-    status: "live",
-    end: null,
+  if (!Number.isFinite(endedAt) || endedAt <= 0) {
+    throw new Error("Invalid end time");
+  }
+  const end = Math.min(Math.max(endedAt, stream.start), now);
+  const orders = Object.fromEntries(
+    Object.entries(stream.orders).filter(([, order]) => order.created <= end),
+  );
+  const manual = stream.manual.filter((order) => order.created <= end);
+  const keptRoundIds = new Set([
+    ...Object.values(orders).map((order) => order.roundId),
+    ...manual.map((order) => order.roundId),
+  ]);
+  const rounds = stream.rounds.filter(
+    (round) => round.start <= end || keptRoundIds.has(round.id),
+  );
+  const keptIds = new Set(rounds.map((round) => round.id));
+  for (const round of stream.rounds) {
+    if (keptIds.has(round.id)) continue;
+    await restoreRoundInventory(round);
+  }
+  const next: BreakStream = {
+    ...stream,
+    orders,
+    manual,
+    rounds: rounds.length ? rounds : stream.rounds,
+    end,
+    status: "ended",
+    nextBreak: null,
     autoEnded: false,
-    idleFrom: now,
-    updatedAt: serverTimestamp(),
-  });
+  };
+  await writeStream(next);
   await setDoc(
     metaDoc(),
-    { currentStreamId: streamId, updatedAt: serverTimestamp() },
+    { currentStreamId: null, updatedAt: serverTimestamp() },
     { merge: true },
   );
-  const next = await getStream(streamId);
-  await publishOverlay(next);
   return next;
 }
 
@@ -601,6 +697,73 @@ export async function updatePackPrice(
   }));
   await writeStream(stream);
   return stream;
+}
+
+/** Save pack counts for a break and pull the matching units from inventory FIFO. */
+export async function setBreakPacks(
+  streamId: string,
+  roundId: string,
+  packs: Record<string, number>,
+) {
+  const db = inventoryDb();
+  const stockRef = sharedStockRef();
+  let nextDatabase = parseDatabase(null);
+
+  const nextStream = await runTransaction(db, async (tx) => {
+    const [streamSnap, stockSnap, metaSnap] = await Promise.all([
+      tx.get(streamRef(streamId)),
+      tx.get(stockRef),
+      tx.get(metaDoc()),
+    ]);
+    if (!streamSnap.exists()) throw new Error("Stream not found");
+    const stream = ensureRoundOne(
+      parseStream(streamSnap.id, streamSnap.data() as Record<string, unknown>),
+    );
+    if (isTrashed(stream)) throw new Error("Stream is in trash");
+    const round = stream.rounds.find((entry) => entry.id === roundId);
+    if (!round) throw new Error("Break not found");
+
+    const applied = applyBreakPacks(
+      stream,
+      round,
+      packs,
+      parseDatabase(stockSnap.data()),
+      normalizePackSkus(metaSnap.data()?.packSkus),
+    );
+    const rounds = stream.rounds.map((entry) =>
+      entry.id === applied.round.id ? applied.round : entry,
+    );
+    nextDatabase = applied.database;
+
+    tx.set(stockRef, {
+      ...inventoryPayload(applied.database),
+      updatedAt: new Date().toISOString(),
+    });
+    tx.set(
+      streamRef(streamId),
+      {
+        ordersJson: packedOrdersJson(stream.orders),
+        roundsJson: packedRoundsJson(rounds),
+        orders: deleteField(),
+        rounds: deleteField(),
+        updatedAt: serverTimestamp(),
+      },
+      { merge: true },
+    );
+    tx.set(
+      metaDoc(),
+      {
+        lastUnmapped: applied.lastUnmapped,
+        updatedAt: serverTimestamp(),
+      },
+      { merge: true },
+    );
+
+    return { ...stream, rounds };
+  });
+
+  cacheDatabaseLocally(nextDatabase);
+  return nextStream;
 }
 
 export async function updateCostAmount(
@@ -737,6 +900,24 @@ async function restoreRoundLine(round: Round, line: { barcode?: string; name: st
   await transactDatabase((database) =>
     restoreBreakUnits(database, barcode, qty, round.id, line.name).database,
   );
+}
+
+async function restoreRoundInventory(round: Round) {
+  const seen = new Set<string>();
+  for (const line of round.costs) {
+    const key = (line.barcode || line.name).trim();
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    await restoreRoundLine(round, line);
+  }
+  for (const [key, qty] of Object.entries(round.inventoryApplied || {})) {
+    if (seen.has(key) || !(Number(qty) > 0)) continue;
+    seen.add(key);
+    await restoreRoundLine(round, {
+      barcode: round.inventorySkus?.[key] || key,
+      name: key,
+    });
+  }
 }
 
 export async function addBreakProduct(

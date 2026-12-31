@@ -12,7 +12,16 @@ import {
   packedRoundsJson,
   streamCollectionsNeedPack,
 } from "@/dash/streamPack";
-import { parseStream, streamerCountLines } from "@/dash/streamParse";
+import {
+  copyCostLines,
+  emptyPackPrices,
+  isInventoryLine,
+  newId,
+  normalizePackPrices,
+  parseStream,
+  streamerCountLines,
+} from "@/dash/streamParse";
+import { formatStreamTitle } from "@/dash/streamLabel";
 import { turboWorkspaceId } from "@/dash/workspace";
 import { inventoryPayload, parseDatabase } from "@/turbo-inventory/parse";
 import { adminDb } from "./admin";
@@ -84,15 +93,64 @@ export async function saveTikTokTokens(
   );
 }
 
+export type TikTok2Sale = {
+  id: string;
+  buyer: string;
+  amount: number;
+  status: string;
+  created: number;
+  productName: string | null;
+};
+
+export async function saveTikTok2Board(board: {
+  orders?: TikTok2Sale[];
+  lastPollAt: number;
+  lastPollOk: boolean;
+  lastPollMsg: string;
+}) {
+  const patch: Record<string, unknown> = {
+    "tiktok2Board.lastPollAt": board.lastPollAt,
+    "tiktok2Board.lastPollOk": board.lastPollOk,
+    "tiktok2Board.lastPollMsg": board.lastPollMsg,
+    "tiktok2Board.updatedAt": Date.now(),
+  };
+  if (board.orders) {
+    patch["tiktok2Board.ordersJson"] = JSON.stringify(board.orders);
+  }
+  try {
+    await metaRef().update(patch);
+  } catch {
+    await metaRef().set(
+      {
+        tiktok2Board: {
+          ordersJson: JSON.stringify(board.orders || []),
+          lastPollAt: board.lastPollAt,
+          lastPollOk: board.lastPollOk,
+          lastPollMsg: board.lastPollMsg,
+          updatedAt: Date.now(),
+        },
+      },
+      { merge: true },
+    );
+  }
+}
+
 export async function getTikTok2Status(): Promise<{
   connected: boolean;
   shopName: string | null;
+  sameShop: boolean;
 }> {
-  const [tokens, meta] = await Promise.all([
+  const [tokens, main, meta] = await Promise.all([
     loadTikTokTokens("tiktok2"),
+    loadTikTokTokens("tiktok"),
     metaRef().get(),
   ]);
   const tiktok2 = (meta.data()?.tiktok2 || {}) as Record<string, unknown>;
+  const sameShop = Boolean(
+    tokens?.shop_cipher &&
+      main?.shop_cipher &&
+      tokens.shop_cipher === main.shop_cipher,
+  );
   return {
     connected: Boolean(tokens) || tiktok2.connected === true,
     shopName:
@@ -100,6 +158,7 @@ export async function getTikTok2Status(): Promise<{
       tokens?.shop_name ||
       tokens?.seller ||
       null,
+    sameShop,
   };
 }
 
@@ -144,9 +203,96 @@ export async function findLiveStream(): Promise<BreakStream | null> {
     .map((docSnap: QueryDocumentSnapshot) =>
       parseStream(docSnap.id, docSnap.data() as Record<string, unknown>),
     )
-    .filter((stream: BreakStream) => !stream.deletedAt);
+    .filter(
+      (stream: BreakStream) => !stream.deletedAt && stream.status === "live",
+    );
   streams.sort((a, b) => b.start - a.start);
   return streams[0] || null;
+}
+
+export async function adminEndStream(streamId: string) {
+  const end = Date.now();
+  await streamsCol().doc(streamId).set(
+    {
+      end,
+      status: "ended",
+      nextBreak: null,
+      updatedAt: FieldValue.serverTimestamp(),
+    },
+    { merge: true },
+  );
+  await metaRef().set(
+    { currentStreamId: null, updatedAt: Date.now() },
+    { merge: true },
+  );
+  await publishOverlayAdmin(null);
+  return end;
+}
+
+export async function adminStartStream(startedAt?: number | null) {
+  const live = await findLiveStream();
+  if (live) await adminEndStream(live.id);
+
+  const recent = await listRecentStreams(1);
+  const prev = recent[0] || null;
+  const now = Date.now();
+  const start =
+    typeof startedAt === "number" && Number.isFinite(startedAt) && startedAt > 0
+      ? Math.min(startedAt, now)
+      : now;
+  const packPrices = emptyPackPrices();
+  let startCosts: ReturnType<typeof copyCostLines> = [];
+  if (prev) {
+    Object.assign(packPrices, normalizePackPrices(prev.packPrices));
+    const lastLineup = [...prev.rounds]
+      .reverse()
+      .find((round) => round.costs.some(isInventoryLine));
+    startCosts = copyCostLines(
+      lastLineup?.costs.filter((line) => line.preset && line.barcode),
+    );
+  }
+  const stream: BreakStream = {
+    id: newId(),
+    name: formatStreamTitle(start),
+    start,
+    end: null,
+    feePct: prev?.feePct ?? 6,
+    status: "live",
+    deletedAt: null,
+    packPrices,
+    rounds: [
+      {
+        id: newId(),
+        name: "Round 1",
+        start,
+        packs: 0,
+        ppp: 0,
+        costs: startCosts,
+      },
+    ],
+    orders: {},
+    manual: [],
+  };
+  await streamsCol().doc(stream.id).set({
+    name: stream.name,
+    start: stream.start,
+    end: stream.end,
+    feePct: stream.feePct,
+    status: stream.status,
+    deletedAt: stream.deletedAt,
+    packPrices: stream.packPrices,
+    ordersJson: packedOrdersJson(stream.orders),
+    roundsJson: packedRoundsJson(stream.rounds),
+    manual: stream.manual,
+    createdAt: FieldValue.serverTimestamp(),
+    updatedAt: FieldValue.serverTimestamp(),
+  });
+  await metaRef().set(
+    { currentStreamId: stream.id, updatedAt: Date.now() },
+    { merge: true },
+  );
+  await publishOverlayAdmin(stream);
+  return stream;
 }
 
 export async function listRecentStreams(limit = 40): Promise<BreakStream[]> {

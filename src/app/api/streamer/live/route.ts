@@ -25,8 +25,21 @@ export async function GET(req: NextRequest) {
 
     const { adminConfigured } = await import("@/tiktok/admin");
     if (adminConfigured()) {
-      const { settleIdleStream } = await import("@/tiktok/poll");
-      await settleIdleStream();
+      const { findLiveStream, getPollStatus } = await import("@/tiktok/store");
+      const { runTikTokPoll, settleIdleStream } = await import("@/tiktok/poll");
+      const liveStream = await findLiveStream();
+      if (liveStream) {
+        const status = await getPollStatus();
+        if (!status.lastPollAt || Date.now() - status.lastPollAt > 8_000) {
+          try {
+            await runTikTokPoll();
+          } catch (error) {
+            console.error("[streamer/live] poll", error);
+          }
+        }
+      } else {
+        await settleIdleStream();
+      }
     }
 
     const hub = await getStreamerHub();

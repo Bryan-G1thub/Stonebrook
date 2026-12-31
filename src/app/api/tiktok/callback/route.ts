@@ -40,7 +40,21 @@ export async function GET(req: NextRequest) {
       );
     }
 
-    const tokens = await exchangeAuthCode(code, channel);
+    let avoidShopCipher: string | undefined;
+    if (channel === "tiktok2") {
+      const { loadTikTokTokens } = await import("@/tiktok/store");
+      avoidShopCipher = (await loadTikTokTokens("tiktok"))?.shop_cipher;
+    }
+    const tokens = await exchangeAuthCode(code, channel, avoidShopCipher);
+    if (
+      channel === "tiktok2" &&
+      avoidShopCipher &&
+      tokens.shop_cipher === avoidShopCipher
+    ) {
+      return fail(
+        "That TikTok login is the Breaks shop. Sign into the Auctions shop and connect again.",
+      );
+    }
     await saveTikTokTokens(tokens, channel);
     const connected =
       channel === "tiktok2" ? "tiktok2=connected" : "tiktok=connected";

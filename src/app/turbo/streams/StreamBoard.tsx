@@ -9,11 +9,11 @@ import {
   addManualSale,
   deleteCost,
   deleteManualSale,
-  endStream,
   moveOrder,
   refreshLiveOverlay,
   restoreStream,
-  resumeStream,
+  setBreakPacks,
+  setStreamEnd,
   setStreamStart,
   trashDaysLeft,
   toggleManualSale,
@@ -47,6 +47,10 @@ export default function StreamBoard({ streamId }: { streamId: string }) {
   const [costAmount, setCostAmount] = useState("");
   const [catchUpOpen, setCatchUpOpen] = useState(false);
   const [catchUpDraft, setCatchUpDraft] = useState("");
+  const [endTimeOpen, setEndTimeOpen] = useState(false);
+  const [endTimeDraft, setEndTimeDraft] = useState("");
+  const [packDrafts, setPackDrafts] = useState<Record<string, string>>({});
+  const [packSaving, setPackSaving] = useState(false);
   const breakDetailRef = useRef<HTMLElement | null>(null);
   const [now, setNow] = useState(() => Date.now());
 
@@ -136,6 +140,19 @@ export default function StreamBoard({ streamId }: { streamId: string }) {
       });
     });
   };
+
+  useEffect(() => {
+    if (!activeRound) {
+      setPackDrafts({});
+      return;
+    }
+    const next: Record<string, string> = {};
+    for (const line of activeRound.costs.filter((item) => item.preset)) {
+      const qty = Math.max(0, Number(line.qty) || 0);
+      next[line.id] = qty > 0 ? String(qty) : "";
+    }
+    setPackDrafts(next);
+  }, [activeRound?.id]);
 
   useEffect(() => {
     if (!stream || !activeRound) return;
@@ -271,7 +288,6 @@ export default function StreamBoard({ streamId }: { streamId: string }) {
           </div>
           <div className="flex shrink-0 flex-wrap items-center justify-end gap-1 sm:gap-2">
             {live ? (
-              <>
                 <button
                   type="button"
                   disabled={busy}
@@ -283,37 +299,19 @@ export default function StreamBoard({ streamId }: { streamId: string }) {
                 >
                   Catch up
                 </button>
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={async () => {
-                    setBusy(true);
-                    try {
-                      await endStream(stream.id);
-                    } finally {
-                      setBusy(false);
-                    }
-                  }}
-                  className="ops-btn min-h-10 rounded-xl px-3 py-2 text-sm"
-                >
-                  End
-                </button>
-              </>
             ) : (
               <button
                 type="button"
                 disabled={busy}
-                onClick={async () => {
-                  setBusy(true);
-                  try {
-                    await resumeStream(stream.id);
-                  } finally {
-                    setBusy(false);
-                  }
+                onClick={() => {
+                  setEndTimeDraft(
+                    toDatetimeLocalValue(stream.end || Date.now()),
+                  );
+                  setEndTimeOpen((open) => !open);
                 }}
                 className="ops-btn min-h-10 rounded-xl px-3 py-2 text-sm"
               >
-                Resume
+                End time
               </button>
             )}
             <ThemeToggle />
@@ -340,6 +338,59 @@ export default function StreamBoard({ streamId }: { streamId: string }) {
               summary.rounds.find((round) => round.duplicate)?.duplicateNote ||
               "A break # looks reused — check the TikTok listing titles."}
           </p>
+        )}
+
+        {!live && endTimeOpen && (
+          <section className="ops-card mt-4 rounded-3xl p-4">
+            <p className="text-sm font-medium text-zinc-800">
+              Stream end time
+            </p>
+            <p className="mt-1 text-sm text-zinc-500">
+              If End was clicked late, set when the show actually stopped.
+              Orders after that time come off this stream.
+            </p>
+            <label className="mt-3 block text-sm text-zinc-500">
+              Stream ended
+              <input
+                type="datetime-local"
+                value={endTimeDraft}
+                onChange={(event) => setEndTimeDraft(event.target.value)}
+                className="mt-1 w-full rounded-xl border border-zinc-300 bg-white px-3 py-3 text-base outline-none focus:border-zinc-900"
+              />
+            </label>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={async () => {
+                const parsed = new Date(endTimeDraft).getTime();
+                if (!Number.isFinite(parsed) || parsed <= 0) {
+                  setError("Check the end time.");
+                  return;
+                }
+                if (parsed < stream.start) {
+                  setError("End time can't be before the stream started.");
+                  return;
+                }
+                if (parsed > Date.now() + 60_000) {
+                  setError("End time can't be in the future.");
+                  return;
+                }
+                setBusy(true);
+                setError(null);
+                try {
+                  await setStreamEnd(stream.id, parsed);
+                  setEndTimeOpen(false);
+                } catch {
+                  setError("Couldn't update end time.");
+                } finally {
+                  setBusy(false);
+                }
+              }}
+              className="mt-3 w-full rounded-2xl bg-zinc-900 py-3 text-sm font-medium text-white disabled:bg-zinc-300"
+            >
+              {busy ? "Updating…" : "Keep orders through this time"}
+            </button>
+          </section>
         )}
 
         {live && catchUpOpen && (
@@ -581,29 +632,41 @@ export default function StreamBoard({ streamId }: { streamId: string }) {
 
             <div className="mt-4 space-y-2">
               <div className="flex items-center gap-2 text-[11px] tracking-wide text-zinc-400 uppercase">
-                <span className="min-w-0 flex-1">Streamer qty → cost</span>
+                <span className="min-w-0 flex-1">Packs used → FIFO cost</span>
                 <span className="w-14 text-right">Qty</span>
                 <span className="w-16 text-right">Total</span>
                 <span className="w-6" aria-hidden />
               </div>
               {activeRound.costs.filter((line) => line.preset).length === 0 ? (
                 <p className="text-sm text-zinc-400">
-                  Streamer adds packs from the streamer hub. Qty shows up here.
+                  No packs on this break yet. Add them from the streamer hub
+                  during the show, or after if counts were missed.
                 </p>
               ) : (
                 activeRound.costs
                   .filter((line) => line.preset)
                   .map((line) => {
-                    const qty = Math.max(0, Number(line.qty) || 0);
                     const total = Math.max(0, Number(line.amount) || 0);
                     return (
                       <div key={line.id} className="flex min-w-0 items-center gap-2">
                         <span className="min-w-0 flex-1 truncate text-sm">
                           {line.name}
                         </span>
-                        <span className="w-14 text-right text-sm tabular-nums text-zinc-600">
-                          {qty || "—"}
-                        </span>
+                        <input
+                          type="number"
+                          inputMode="numeric"
+                          min={0}
+                          step={1}
+                          value={packDrafts[line.id] ?? ""}
+                          onChange={(event) =>
+                            setPackDrafts((prev) => ({
+                              ...prev,
+                              [line.id]: event.target.value,
+                            }))
+                          }
+                          className="w-14 rounded-lg border border-zinc-300 px-1.5 py-1.5 text-right text-sm outline-none focus:border-zinc-900"
+                          placeholder="0"
+                        />
                         <span className="w-16 text-right text-sm tabular-nums text-zinc-800">
                           {money(total)}
                         </span>
@@ -612,6 +675,37 @@ export default function StreamBoard({ streamId }: { streamId: string }) {
                     );
                   })
               )}
+              {activeRound.costs.some((line) => line.preset) ? (
+                <button
+                  type="button"
+                  disabled={packSaving || busy}
+                  onClick={() => {
+                    void (async () => {
+                      setPackSaving(true);
+                      setError(null);
+                      try {
+                        const packs: Record<string, number> = {};
+                        for (const line of activeRound.costs.filter(
+                          (item) => item.preset,
+                        )) {
+                          packs[line.id] = Math.max(
+                            0,
+                            Math.floor(Number(packDrafts[line.id]) || 0),
+                          );
+                        }
+                        await setBreakPacks(stream.id, activeRound.id, packs);
+                      } catch {
+                        setError("Couldn't save pack counts.");
+                      } finally {
+                        setPackSaving(false);
+                      }
+                    })();
+                  }}
+                  className="mt-1 w-full rounded-xl bg-zinc-900 py-2.5 text-sm font-medium text-white disabled:bg-zinc-300"
+                >
+                  {packSaving ? "Saving…" : "Save packs"}
+                </button>
+              ) : null}
               {activeRound.costs
                 .filter((line) => !line.preset)
                 .map((line) => (

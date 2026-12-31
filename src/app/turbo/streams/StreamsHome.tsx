@@ -15,15 +15,15 @@ import { ThemeToggle } from "@/dash/theme";
 import {
   listStreamBuckets,
   restoreStream,
-  startStream,
   trashDaysLeft,
-  watchTikTokStatus,
+  watchTikTokChannels,
   type StreamSummary,
+  type TikTokChannelUiStatus,
   type TikTokUiStatus,
 } from "@/dash/streams";
 
 const WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"] as const;
-const CHANNEL = "Turbo TCG";
+const CHANNELS = ["Turbo TCG", "Turbo TCG Auctions"] as const;
 
 type CalendarView = "week" | "month";
 
@@ -190,14 +190,16 @@ function Streams() {
   const [deleted, setDeleted] = useState<StreamSummary[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
   const [restoringId, setRestoringId] = useState<string | null>(null);
-  const [startedAtDraft, setStartedAtDraft] = useState("");
   const [tiktok, setTiktok] = useState<TikTokUiStatus | null>(null);
+  const [tiktok2, setTiktok2] = useState<TikTokChannelUiStatus | null>(null);
   const [connectNote, setConnectNote] = useState<string | null>(null);
   const [now, setNow] = useState(() => Date.now());
   const [view, setView] = useState<CalendarView>("week");
   const [cursor, setCursor] = useState(() => startOfDay(new Date()));
+  const [channel, setChannel] = useState(0);
+  const channelName = CHANNELS[channel] ?? CHANNELS[0];
+  const auctions = channel === 1;
 
   const refresh = useCallback(async () => {
     if (!user) return;
@@ -246,7 +248,10 @@ function Streams() {
 
   useEffect(() => {
     if (!user) return;
-    return watchTikTokStatus(setTiktok);
+    return watchTikTokChannels((channels) => {
+      setTiktok(channels.tiktok);
+      setTiktok2(channels.tiktok2);
+    });
   }, [user]);
 
   useEffect(() => {
@@ -274,6 +279,30 @@ function Streams() {
     const id = window.setInterval(() => setNow(Date.now()), 30_000);
     return () => window.clearInterval(id);
   }, [live?.id]);
+
+  useEffect(() => {
+    if (!user) return;
+    if (!live) return;
+    let cancelled = false;
+    const tick = async () => {
+      try {
+        const token = await user.getIdToken();
+        await fetch("/api/tiktok/poll", {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+      } catch {
+        /* status line shows last poll result */
+      }
+    };
+    void tick();
+    const id = window.setInterval(() => {
+      if (!cancelled) void tick();
+    }, 15_000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(id);
+    };
+  }, [user, live]);
 
   const weekStart = useMemo(() => startOfWeek(cursor), [cursor]);
   const weekDays = useMemo(
@@ -311,35 +340,6 @@ function Streams() {
       if (view === "week") return addDays(current, delta * 7);
       return new Date(current.getFullYear(), current.getMonth() + delta, 1);
     });
-  };
-
-  const onStart = async () => {
-    if (!user || busy) return;
-    setBusy(true);
-    setError(null);
-    try {
-      let startedAt: number | null = null;
-      if (startedAtDraft.trim()) {
-        const parsed = new Date(startedAtDraft).getTime();
-        if (!Number.isFinite(parsed) || parsed <= 0) {
-          setError("Check the start time.");
-          setBusy(false);
-          return;
-        }
-        if (parsed > Date.now() + 60_000) {
-          setError("Start time can't be in the future.");
-          setBusy(false);
-          return;
-        }
-        startedAt = parsed;
-      }
-      const stream = await startStream(startedAt);
-      setStartedAtDraft("");
-      router.push(`/turbo/streams/${stream.id}`);
-    } catch {
-      setError("Couldn't start the stream.");
-      setBusy(false);
-    }
   };
 
   const onRestore = async (stream: StreamSummary) => {
@@ -396,10 +396,45 @@ function Streams() {
         )}
 
         <section className="mt-8 text-center">
-          <h2 className="text-3xl font-semibold tracking-tight sm:text-4xl">
-            {CHANNEL}
-          </h2>
-          {tiktok && !tiktok.connected ? (
+          <div className="flex items-center justify-center gap-3 sm:gap-5">
+            <button
+              type="button"
+              onClick={() => setChannel((current) => (current + 1) % CHANNELS.length)}
+              className="turbo-icon flex size-10 items-center justify-center rounded-full text-2xl"
+              aria-label="Previous channel"
+            >
+              ‹
+            </button>
+            <h2 className="min-w-0 text-3xl font-semibold tracking-tight sm:text-4xl">
+              {channelName}
+            </h2>
+            <button
+              type="button"
+              onClick={() => setChannel((current) => (current + 1) % CHANNELS.length)}
+              className="turbo-icon flex size-10 items-center justify-center rounded-full text-2xl"
+              aria-label="Next channel"
+            >
+              ›
+            </button>
+          </div>
+          {auctions ? (
+            tiktok2?.connected ? (
+              <p className="mt-3 text-sm text-zinc-500">
+                Connected{tiktok2.shopName ? ` · ${tiktok2.shopName}` : ""}
+              </p>
+            ) : tiktok2 && !tiktok2.connected ? (
+              <a
+                href="/api/tiktok/connect?channel=tiktok2"
+                className="mt-3 inline-flex rounded-full border border-zinc-300 px-4 py-2 text-sm text-zinc-700"
+              >
+                Connect TikTok
+              </a>
+            ) : null
+          ) : tiktok?.connected ? (
+            <p className="mt-3 text-sm text-zinc-500">
+              Connected{tiktok.shopName ? ` · ${tiktok.shopName}` : ""}
+            </p>
+          ) : tiktok && !tiktok.connected ? (
             <a
               href="/api/tiktok/connect"
               className="mt-3 inline-flex rounded-full border border-zinc-300 px-4 py-2 text-sm text-zinc-700"
@@ -407,15 +442,24 @@ function Streams() {
               Connect TikTok
             </a>
           ) : null}
-          <a
-            href="/api/tiktok/connect?channel=tiktok2"
-            className="mt-3 inline-flex rounded-full border border-zinc-300 px-4 py-2 text-sm text-zinc-700"
-          >
-            Connect second TikTok
-          </a>
         </section>
 
-        {live ? (
+        {auctions ? (
+          <section className="mt-8">
+            <div className="grid grid-cols-2 gap-3 lg:grid-cols-6">
+              <Metric label="Streams" value="0" />
+              <Metric label="Revenue" value={money(0)} />
+              <Metric label="Net profit" value={money(0)} />
+              <Metric label="Margin" value={formatMargin(0, 0)} />
+              <Metric label="Breaks" value="0" />
+              <Metric label="Spins" value="0" />
+            </div>
+            <p className="mt-6 text-center text-sm text-zinc-500">
+              Second channel sales will show here. This shop does not use break
+              #s.
+            </p>
+          </section>
+        ) : live ? (
           <section className="cal-live mt-6 rounded-3xl p-5 sm:p-6">
             <div className="flex flex-wrap items-start justify-between gap-4">
               <div className="min-w-0">
@@ -457,50 +501,17 @@ function Streams() {
             </div>
           </section>
         ) : (
-          <section className="cal-card mt-6 rounded-3xl p-5 sm:max-w-xl sm:p-6">
-            <p className="text-xs font-medium tracking-[0.16em] text-zinc-500 uppercase">
-              New
-            </p>
-            <h2 className="mt-1 text-2xl font-semibold tracking-tight">
-              Start stream
-            </h2>
-            <p className="mt-2 text-sm text-zinc-500">
-              Already live on TikTok? Set when it started and past orders get
-              pulled into break #s.
-            </p>
-            <label
-              className="mt-4 block text-sm text-zinc-500"
-              htmlFor="stream-started"
-            >
-              Stream started (optional)
-            </label>
-            <input
-              id="stream-started"
-              type="datetime-local"
-              value={startedAtDraft}
-              onChange={(event) => setStartedAtDraft(event.target.value)}
-              className="mt-1 w-full rounded-xl border border-zinc-300 bg-white px-3 py-3 text-base outline-none focus:border-zinc-900"
-            />
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() => void onStart()}
-              className="mt-5 w-full rounded-2xl bg-zinc-900 py-3.5 text-base font-medium text-white disabled:bg-zinc-300"
-            >
-              {busy
-                ? "Starting…"
-                : startedAtDraft.trim()
-                  ? "Start & catch up"
-                  : "Start"}
-            </button>
-          </section>
+          <p className="mt-6 text-sm text-zinc-500">
+            The streamer starts and ends the show from the streamer hub.
+          </p>
         )}
 
+        {!auctions && (
         <section className="mt-8">
           <div className="flex flex-wrap items-end justify-between gap-3">
             <div>
               <p className="text-sm font-medium text-zinc-500">
-                {CHANNEL} · {view === "week" ? "Week" : "Month"}
+                {channelName} · {view === "week" ? "Week" : "Month"}
               </p>
               <h2 className="mt-1 text-xl font-semibold tracking-tight">
                 {view === "week"
@@ -598,8 +609,9 @@ function Streams() {
             </div>
           )}
         </section>
+        )}
 
-        {deleted.length > 0 && (
+        {!auctions && deleted.length > 0 && (
           <section className="mt-8">
             <h2 className="text-sm font-medium text-zinc-500">
               Recently deleted

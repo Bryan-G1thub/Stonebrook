@@ -28,9 +28,19 @@ export async function GET() {
       });
     }
 
-    const { getPollStatus } = await import("@/tiktok/store");
-    const status = await getPollStatus();
-    return NextResponse.json({ ...status, configured: true });
+    const { getPollStatus, getTikTok2Status } = await import("@/tiktok/store");
+    const [status, second] = await Promise.all([
+      getPollStatus(),
+      getTikTok2Status(),
+    ]);
+    return NextResponse.json({
+      ...status,
+      configured: true,
+      second: {
+        ...second,
+        configured: tiktokConfigured("tiktok2"),
+      },
+    });
   } catch (error) {
     const message = error instanceof Error ? error.message : "status failed";
     console.error("[tiktok/status]", message);

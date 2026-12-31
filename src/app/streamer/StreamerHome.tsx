@@ -109,6 +109,8 @@ export default function StreamerHome() {
   const [products, setProducts] = useState<ProductRow[]>([]);
   const [packQuery, setPackQuery] = useState<Record<string, string>>({});
   const [packBusy, setPackBusy] = useState<string | null>(null);
+  const [startedAtDraft, setStartedAtDraft] = useState("");
+  const [streamBusy, setStreamBusy] = useState(false);
   const upcomingRef = useRef<BreakRow | null>(null);
 
   const refresh = useCallback(async () => {
@@ -370,10 +372,75 @@ export default function StreamerHome() {
         )}
 
         {live === false && !error && (
-          <p className="mt-5 text-sm text-zinc-500">
-            Nothing live right now. Past streams and this week’s sales stay
-            here.
-          </p>
+          <section className="hub-card mt-5 rounded-3xl p-5">
+            <p className="text-xs font-medium tracking-[0.16em] text-zinc-500 uppercase">
+              New
+            </p>
+            <h2 className="mt-1 text-2xl font-semibold tracking-tight">
+              Start stream
+            </h2>
+            <p className="mt-2 text-sm text-zinc-500">
+              Start when you go live. If TikTok already started, set that time
+              and past orders get pulled in.
+            </p>
+            <label
+              className="mt-4 block text-sm text-zinc-500"
+              htmlFor="streamer-started"
+            >
+              Stream started (optional)
+            </label>
+            <input
+              id="streamer-started"
+              type="datetime-local"
+              value={startedAtDraft}
+              onChange={(event) => setStartedAtDraft(event.target.value)}
+              className="mt-1 w-full rounded-xl border border-zinc-300 bg-white px-3 py-3 text-base outline-none focus:border-zinc-900"
+            />
+            <button
+              type="button"
+              disabled={streamBusy || !key}
+              onClick={() => {
+                void (async () => {
+                  setStreamBusy(true);
+                  setError(null);
+                  try {
+                    let startedAt: number | undefined;
+                    if (startedAtDraft.trim()) {
+                      const parsed = new Date(startedAtDraft).getTime();
+                      if (!Number.isFinite(parsed) || parsed <= 0) {
+                        setError("Check the start time.");
+                        return;
+                      }
+                      startedAt = parsed;
+                    }
+                    const res = await fetch("/api/streamer/start", {
+                      method: "POST",
+                      headers: { "Content-Type": "application/json" },
+                      body: JSON.stringify({ key, startedAt }),
+                    });
+                    const data = (await res.json()) as { error?: string };
+                    if (!res.ok) {
+                      setError(data.error || "Couldn't start the stream.");
+                      return;
+                    }
+                    setStartedAtDraft("");
+                    await refresh();
+                  } catch {
+                    setError("Couldn't start the stream.");
+                  } finally {
+                    setStreamBusy(false);
+                  }
+                })();
+              }}
+              className="mt-5 w-full rounded-2xl bg-zinc-900 py-3.5 text-base font-medium text-white disabled:bg-zinc-300"
+            >
+              {streamBusy
+                ? "Starting…"
+                : startedAtDraft.trim()
+                  ? "Start & catch up"
+                  : "Start stream"}
+            </button>
+          </section>
         )}
 
         {stream && (
@@ -388,6 +455,36 @@ export default function StreamerHome() {
               <p className="mt-1 text-sm text-white/55">
                 Live · {formatUptime(stream.start)}
               </p>
+              <button
+                type="button"
+                disabled={streamBusy || !key}
+                onClick={() => {
+                  void (async () => {
+                    setStreamBusy(true);
+                    setError(null);
+                    try {
+                      const res = await fetch("/api/streamer/end", {
+                        method: "POST",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify({ key }),
+                      });
+                      const data = (await res.json()) as { error?: string };
+                      if (!res.ok) {
+                        setError(data.error || "Couldn't end the stream.");
+                        return;
+                      }
+                      await refresh();
+                    } catch {
+                      setError("Couldn't end the stream.");
+                    } finally {
+                      setStreamBusy(false);
+                    }
+                  })();
+                }}
+                className="mt-4 w-full rounded-2xl bg-white/15 py-3 text-sm font-medium text-white disabled:opacity-50"
+              >
+                {streamBusy ? "Ending…" : "End stream"}
+              </button>
               <p className="mt-3 text-xs tracking-wide text-zinc-500 uppercase">
                 Revenue
               </p>
