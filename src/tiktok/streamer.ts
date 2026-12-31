@@ -115,7 +115,7 @@ export function toStreamerView(stream: BreakStream) {
   const summary = summarizeStream(stream);
   const breaks = summary.rounds
     .slice()
-    .sort((a, b) => (a.breakNumber || 0) - (b.breakNumber || 0))
+    .sort((a, b) => (b.breakNumber || 0) - (a.breakNumber || 0))
     .map((round) => {
       const packs = streamerCountLines(round.costs).map((line) => ({
         key: packKey(line),
@@ -141,10 +141,9 @@ export function toStreamerView(stream: BreakStream) {
   const ripped = rippedFromBreaks(breaks);
   const numbered = summary.rounds.filter((round) => round.breakNumber != null);
   const running = numbered.length > 0 ? numbered : summary.rounds;
+  const latest = highestBreak(running);
   const liveBreakId =
-    stream.status === "live" && running.length > 0
-      ? running[running.length - 1].id
-      : null;
+    stream.status === "live" && latest ? latest.id : null;
   const breakCount = breaks.filter((round) => round.breakNumber != null).length;
   const next = upcomingBreak(stream, summary.rounds);
   if (next) {
@@ -165,6 +164,16 @@ export function toStreamerView(stream: BreakStream) {
       upcoming: true,
     });
   }
+  breaks.sort((a, b) => {
+    if (liveBreakId) {
+      if (a.id === liveBreakId) return -1;
+      if (b.id === liveBreakId) return 1;
+    }
+    if (Boolean(a.upcoming) !== Boolean(b.upcoming)) {
+      return a.upcoming ? -1 : 1;
+    }
+    return (b.breakNumber || 0) - (a.breakNumber || 0);
+  });
   return {
     streamId: stream.id,
     liveBreakId,
