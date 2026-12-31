@@ -301,22 +301,28 @@ export async function fetchOrdersSinceDetailed(
   sec: number,
   channel: TikTokChannel = "tiktok",
 ) {
-  const first = await fetchOrderWindow(tokens, sec, null, channel);
-  const updated = await fetchOrderWindow(
-    tokens,
-    sec,
-    null,
-    channel,
-    "update_time",
-  );
-  const merged = new Map(first.orders.map((order) => [order.id, order]));
-  for (const order of updated.orders) merged.set(order.id, order);
+  const now = Math.floor(Date.now() / 1000) + 1;
+  const sliceSec = 2 * 60 * 60;
+  const byId = new Map<string, TikTokRawOrder>();
+  let pages = 0;
+  let expected = 0;
+  let complete = true;
+  for (let start = sec; start < now; start += sliceSec) {
+    const end = Math.min(start + sliceSec, now);
+    const window = await fetchOrderWindow(tokens, start, end, channel);
+    pages += window.pages;
+    if (window.totalCount != null) {
+      expected += window.totalCount;
+      if (window.orders.length < window.totalCount) complete = false;
+    }
+    for (const order of window.orders) {
+      if ((order.create_time || 0) >= sec) byId.set(order.id, order);
+    }
+  }
   return {
-    orders: [...merged.values()],
-    totalCount:
-      Math.max(first.totalCount || 0, updated.totalCount || 0, merged.size) ||
-      null,
-    pages: first.pages + updated.pages,
+    orders: [...byId.values()],
+    totalCount: complete ? byId.size : Math.max(expected, byId.size),
+    pages,
   };
 }
 

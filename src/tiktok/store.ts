@@ -176,10 +176,35 @@ export async function commitStreamPoll(
     if (!snap.exists) return null;
     const raw = snap.data() as Record<string, unknown>;
     const stream = parseStream(snap.id, raw);
-    const needsPack = streamCollectionsNeedPack(raw);
+    let needsPack = streamCollectionsNeedPack(raw);
     if (stream.status !== "live" || stream.deletedAt) return null;
 
-    let ingested = ingestOrders(stream, list);
+    const cutoff = stream.start - 60_000;
+    const keptOrders = Object.fromEntries(
+      Object.entries(stream.orders).filter(
+        ([, order]) => order.manual || order.created >= cutoff,
+      ),
+    );
+    const keptRoundIds = new Set(
+      Object.values(keptOrders).map((order) => order.roundId),
+    );
+    const keptRounds = stream.rounds.filter(
+      (round) => round.start >= cutoff || keptRoundIds.has(round.id),
+    );
+    const pruned =
+      Object.keys(keptOrders).length !== Object.keys(stream.orders).length ||
+      keptRounds.length !== stream.rounds.length;
+    if (pruned) {
+      stream.orders = keptOrders;
+      if (keptRounds.length) stream.rounds = keptRounds;
+      stream.idleFrom = Date.now();
+      needsPack = true;
+    }
+
+    let ingested = ingestOrders(
+      stream,
+      list.filter((order) => (order.create_time || 0) * 1000 >= cutoff),
+    );
     const idleEnd = opts?.skipIdle
       ? null
       : streamIdleEnd(stream, ingested.orders);
@@ -288,6 +313,7 @@ export async function commitStreamPoll(
         {
           ...packed,
           nextBreak,
+          ...(pruned ? { idleFrom: stream.idleFrom } : {}),
           updatedAt: FieldValue.serverTimestamp(),
         },
         { merge: true },
