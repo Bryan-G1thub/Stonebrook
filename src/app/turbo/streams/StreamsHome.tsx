@@ -16,8 +16,10 @@ import {
   listStreamBuckets,
   restoreStream,
   trashDaysLeft,
+  watchTikTok2Board,
   watchTikTokChannels,
   type StreamSummary,
+  type TikTok2Board,
   type TikTokChannelUiStatus,
   type TikTokUiStatus,
 } from "@/dash/streams";
@@ -193,6 +195,7 @@ function Streams() {
   const [restoringId, setRestoringId] = useState<string | null>(null);
   const [tiktok, setTiktok] = useState<TikTokUiStatus | null>(null);
   const [tiktok2, setTiktok2] = useState<TikTokChannelUiStatus | null>(null);
+  const [auctionsBoard, setAuctionsBoard] = useState<TikTok2Board | null>(null);
   const [sameShop, setSameShop] = useState(false);
   const [connectNote, setConnectNote] = useState<string | null>(null);
   const [now, setNow] = useState(() => Date.now());
@@ -201,6 +204,16 @@ function Streams() {
   const [channel, setChannel] = useState(0);
   const channelName = CHANNELS[channel] ?? CHANNELS[0];
   const auctions = channel === 1;
+  const auctionShowStart = new Date(2026, 11, 31, 14, 15).getTime();
+  const auctionShowEnd = new Date(2026, 11, 31, 19, 45).getTime();
+  const auctionShowOrders = (auctionsBoard?.orders || []).filter(
+    (order) =>
+      order.created >= auctionShowStart && order.created <= auctionShowEnd,
+  );
+  const auctionShowSales = auctionShowOrders.reduce(
+    (sum, order) => sum + (order.status === "paid" ? order.amount : 0),
+    0,
+  );
   const mixedShops =
     sameShop ||
     Boolean(
@@ -264,6 +277,11 @@ function Streams() {
 
   useEffect(() => {
     if (!user) return;
+    return watchTikTok2Board(setAuctionsBoard);
+  }, [user]);
+
+  useEffect(() => {
+    if (!user) return;
     let cancelled = false;
     const load = async () => {
       try {
@@ -314,7 +332,7 @@ function Streams() {
 
   useEffect(() => {
     if (!user) return;
-    if (!live) return;
+    if (!live && !auctions) return;
     let cancelled = false;
     const tick = async () => {
       try {
@@ -334,7 +352,7 @@ function Streams() {
       cancelled = true;
       window.clearInterval(id);
     };
-  }, [user, live]);
+  }, [user, live, auctions]);
 
   const weekStart = useMemo(() => startOfWeek(cursor), [cursor]);
   const weekDays = useMemo(
@@ -497,18 +515,36 @@ function Streams() {
 
         {auctions ? (
           <section className="mt-8">
-            <div className="grid grid-cols-2 gap-3 lg:grid-cols-6">
-              <Metric label="Streams" value="0" />
-              <Metric label="Revenue" value={money(0)} />
-              <Metric label="Net profit" value={money(0)} />
-              <Metric label="Margin" value={formatMargin(0, 0)} />
-              <Metric label="Breaks" value="0" />
-              <Metric label="Spins" value="0" />
+            <div className="grid grid-cols-2 gap-3 lg:grid-cols-3">
+              <Metric
+                label="Orders"
+                value={String(auctionShowOrders.length)}
+              />
+              <Metric label="Sales" value={money(auctionShowSales)} />
+              <Metric
+                label="Last pull"
+                value={
+                  auctionsBoard?.lastPollAt
+                    ? formatClock(auctionsBoard.lastPollAt)
+                    : "—"
+                }
+              />
             </div>
-            <p className="mt-6 text-center text-sm text-zinc-500">
-              Second channel sales will show here. This shop does not use break
-              #s.
-            </p>
+            <ul className="mt-6 space-y-2">
+              {auctionShowOrders.slice(0, 80).map((order) => (
+                <li
+                  key={order.id}
+                  className="rounded-2xl bg-zinc-50 px-3 py-2 text-sm"
+                >
+                  <p className="font-medium break-words">
+                    {order.productName || "Sale"}
+                  </p>
+                  <p className="mt-0.5 text-zinc-500">
+                    {money(order.amount)} · {formatClock(order.created)}
+                  </p>
+                </li>
+              ))}
+            </ul>
           </section>
         ) : live ? (
           <section className="cal-live mt-6 rounded-3xl p-5 sm:p-6">

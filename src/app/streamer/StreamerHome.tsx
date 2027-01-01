@@ -349,9 +349,6 @@ export default function StreamerHome() {
             <p className="text-xs tracking-wide text-zinc-500 uppercase">
               This week
             </p>
-            <p className="turbo-num mt-2 text-3xl">
-              {money(week.sales)}
-            </p>
             <p className="mt-2 text-sm text-zinc-400">
               {week.streams} stream{week.streams === 1 ? "" : "s"}
               {" · "}

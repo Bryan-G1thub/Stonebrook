@@ -12,6 +12,7 @@ import {
   moveOrder,
   refreshLiveOverlay,
   restoreStream,
+  resumeEndedStream,
   setBreakPacks,
   setStreamEnd,
   setStreamStart,
@@ -300,19 +301,34 @@ export default function StreamBoard({ streamId }: { streamId: string }) {
                   Catch up
                 </button>
             ) : (
-              <button
-                type="button"
-                disabled={busy}
-                onClick={() => {
-                  setEndTimeDraft(
-                    toDatetimeLocalValue(stream.end || Date.now()),
-                  );
-                  setEndTimeOpen((open) => !open);
-                }}
-                className="ops-btn min-h-10 rounded-xl px-3 py-2 text-sm"
-              >
-                End time
-              </button>
+              <>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => {
+                    setBusy(true);
+                    void resumeEndedStream(stream.id)
+                      .catch(() => setError("Couldn't resume that stream."))
+                      .finally(() => setBusy(false));
+                  }}
+                  className="ops-btn min-h-10 rounded-xl px-3 py-2 text-sm"
+                >
+                  Resume
+                </button>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => {
+                    setEndTimeDraft(
+                      toDatetimeLocalValue(stream.end || Date.now()),
+                    );
+                    setEndTimeOpen((open) => !open);
+                  }}
+                  className="ops-btn min-h-10 rounded-xl px-3 py-2 text-sm"
+                >
+                  End time
+                </button>
+              </>
             )}
             <ThemeToggle />
             <button

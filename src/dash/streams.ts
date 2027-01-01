@@ -544,6 +544,39 @@ export async function startStream(startedAt?: number | null) {
   return stream;
 }
 
+/** Put an ended stream back live so the current show can keep polling. */
+export async function resumeEndedStream(streamId: string) {
+  const stream = await getStream(streamId);
+  if (!stream || isTrashed(stream) || stream.status === "live") return stream;
+  const live = (await listStreams()).find(
+    (item) => item.status === "live" && item.id !== streamId,
+  );
+  if (live) {
+    throw new Error("End the current live stream before resuming this one.");
+  }
+  const next: BreakStream = {
+    ...stream,
+    status: "live",
+    end: null,
+    autoEnded: false,
+    idleFrom: Date.now(),
+  };
+  await updateDoc(streamRef(streamId), {
+    status: "live",
+    end: null,
+    autoEnded: false,
+    idleFrom: next.idleFrom,
+    updatedAt: serverTimestamp(),
+  });
+  await setDoc(
+    metaDoc(),
+    { currentStreamId: streamId, updatedAt: serverTimestamp() },
+    { merge: true },
+  );
+  await publishOverlay(next);
+  return next;
+}
+
 export async function endStream(streamId: string) {
   const end = Date.now();
   await updateDoc(streamRef(streamId), {
