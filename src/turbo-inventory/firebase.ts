@@ -3,7 +3,7 @@ import { getAuth, type Auth } from "firebase/auth";
 import {
   getFirestore,
   initializeFirestore,
-  persistentLocalCache,
+  memoryLocalCache,
   type Firestore,
 } from "firebase/firestore";
 
@@ -36,8 +36,9 @@ export function inventoryDb(): Firestore {
   if (firestore) return firestore;
   const app = firebaseApp();
   try {
+    // Brave IndexedDB can abort Firestore persistence and drop the streams query.
     firestore = initializeFirestore(app, {
-      localCache: persistentLocalCache(),
+      localCache: memoryLocalCache(),
     });
   } catch {
     firestore = getFirestore(app);

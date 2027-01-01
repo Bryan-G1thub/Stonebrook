@@ -287,7 +287,15 @@ export function formatStreamWhen(start: number, end: number | null) {
 }
 
 async function loadAllStreamSummaries(): Promise<StreamSummary[]> {
-  const snap = await getDocs(query(streamsCol(), orderBy("start", "desc")));
+  const streamsQuery = query(streamsCol(), orderBy("start", "desc"));
+  let snap;
+  try {
+    snap = await getDocs(streamsQuery);
+  } catch (error) {
+    console.error("[streams] list", error);
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    snap = await getDocs(streamsQuery);
+  }
   const streams: StreamSummary[] = [];
   for (const item of snap.docs) {
     try {

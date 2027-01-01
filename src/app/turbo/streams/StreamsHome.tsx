@@ -249,6 +249,7 @@ function Streams() {
           .catch(() => {});
       }
     } catch (caught) {
+      console.error("[streams] load", caught);
       const code =
         typeof caught === "object" && caught && "code" in caught
           ? String(caught.code)
@@ -440,9 +441,18 @@ function Streams() {
         )}
 
         {error && (
-          <p className="mt-4 rounded-2xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
-            {error}
-          </p>
+          <div className="mt-4 rounded-2xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
+            <p>{error}</p>
+            {error === "Couldn't load streams." ? (
+              <button
+                type="button"
+                onClick={() => void refresh()}
+                className="mt-2 rounded-full border border-red-200 bg-white px-3 py-1.5 text-sm text-red-800"
+              >
+                Try again
+              </button>
+            ) : null}
+          </div>
         )}
 
         <section className="mt-8 text-center">
