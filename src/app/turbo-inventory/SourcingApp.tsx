@@ -129,6 +129,8 @@ export default function SourcingApp({
   const [barcode, setBarcode] = useState("");
   const [stockQuery, setStockQuery] = useState("");
   const [notice, setNotice] = useState<string | null>(null);
+  const [success, setSuccess] = useState<string | null>(null);
+  const [addReturn, setAddReturn] = useState<"list" | "add-choice">("list");
   const [lastSold, setLastSold] = useState<{ batchId: string; text: string } | null>(null);
   const [sessionScans, setSessionScans] = useState<SessionScan[]>([]);
   const [confirmScan, setConfirmScan] = useState<SessionScan | null>(null);
@@ -292,6 +294,51 @@ export default function SourcingApp({
     return productsOnHand.filter((product) => looseInventoryMatch(product, q));
   }, [productsOnHand, stockQuery]);
 
+  const knownProducts = useMemo(() => {
+    const byBarcode = new Map<
+      string,
+      {
+        barcode: string;
+        name: string;
+        sku: string | null;
+        imageUrl: string | null;
+        onHand: number;
+      }
+    >();
+    for (const product of database.products) {
+      const code = product.barcode.trim();
+      if (!code) continue;
+      byBarcode.set(code, {
+        barcode: code,
+        name: product.name?.trim() || "Unnamed product",
+        sku: product.sku || null,
+        imageUrl: product.imageUrl || null,
+        onHand: unitsOnHand(database.lots, code, locationFilter),
+      });
+    }
+    for (const lot of database.lots) {
+      const code = lot.barcode.trim();
+      if (!code || byBarcode.has(code)) continue;
+      byBarcode.set(code, {
+        barcode: code,
+        name: "Unnamed product",
+        sku: null,
+        imageUrl: null,
+        onHand: unitsOnHand(database.lots, code, locationFilter),
+      });
+    }
+    return [...byBarcode.values()].sort((a, b) => {
+      if (a.onHand !== b.onHand) return b.onHand - a.onHand;
+      return a.name.localeCompare(b.name);
+    });
+  }, [database, locationFilter]);
+
+  useEffect(() => {
+    if (!success) return;
+    const timer = window.setTimeout(() => setSuccess(null), 3200);
+    return () => window.clearTimeout(timer);
+  }, [success]);
+
   const addLot = (input: {
     name: string;
     quantity: number;
@@ -336,7 +383,8 @@ export default function SourcingApp({
         lots: [...current.lots, lot],
       };
     });
-    setNotice(
+    setNotice(null);
+    setSuccess(
       `Added ${input.quantity} × ${input.name} for ${formatCents(input.totalCostCents)}.`,
     );
     setStep("list");
@@ -708,35 +756,24 @@ export default function SourcingApp({
 
   if (step === "add-choice") {
     return (
-      <main className="mx-auto flex min-h-dvh max-w-lg flex-col inv-page px-4 pt-[max(1.5rem,env(safe-area-inset-top))] pb-[max(1.5rem,env(safe-area-inset-bottom))] text-zinc-900">
-        <div className="flex items-center justify-between">
-          <h1 className="text-xl font-semibold">Add product</h1>
-          <button
-            type="button"
-            onClick={() => setStep("list")}
-            className="rounded-lg px-3 py-2 text-base text-zinc-500"
-          >
-            Cancel
-          </button>
-        </div>
-        <p className="mt-3 text-sm leading-6 text-zinc-500">
-          Scan a manufacturer barcode, or add packs and promos that have none.
-        </p>
-        <button
-          type="button"
-          onClick={() => setStep("scan")}
-          className="mt-8 rounded-2xl bg-zinc-900 py-4 text-base font-medium text-white"
-        >
-          Scan barcode
-        </button>
-        <button
-          type="button"
-          onClick={() => setStep("no-barcode")}
-          className="inv-ghost mt-3 rounded-2xl py-4 text-base font-medium"
-        >
-          New pack or promo
-        </button>
-      </main>
+      <AddToInventory
+        products={knownProducts}
+        onCancel={() => setStep("list")}
+        onScan={() => {
+          setAddReturn("add-choice");
+          setStep("scan");
+        }}
+        onPick={(code) => {
+          setBarcode(code);
+          setNotice(null);
+          setAddReturn("add-choice");
+          setStep("details");
+        }}
+        onNewPack={() => {
+          setAddReturn("add-choice");
+          setStep("no-barcode");
+        }}
+      />
     );
   }
 
@@ -744,7 +781,7 @@ export default function SourcingApp({
     return (
       <NoBarcodeForm
         products={database.products}
-        onCancel={() => setStep("list")}
+        onCancel={() => setStep(addReturn)}
         onSave={(input) => {
           setBarcode(input.barcode);
           addLot({ ...input, barcodeOverride: input.barcode });
@@ -756,7 +793,7 @@ export default function SourcingApp({
   if (step === "scan") {
     return (
       <Scanner
-        onClose={() => setStep("list")}
+        onClose={() => setStep(addReturn)}
         onScan={(code) => {
           setBarcode(normalizeBarcode(code));
           setNotice(null);
@@ -780,7 +817,7 @@ export default function SourcingApp({
         onHand={unitsOnHand(existingLots)}
         bottom={bottom}
         onRescan={() => setStep("scan")}
-        onCancel={() => setStep("list")}
+        onCancel={() => setStep(addReturn)}
         onSave={addLot}
       />
     );
@@ -856,6 +893,17 @@ export default function SourcingApp({
             </dd>
           </div>
         </dl>
+
+        {success ? (
+          <div className="pointer-events-none fixed inset-x-0 top-[max(1rem,env(safe-area-inset-top))] z-50 flex justify-center px-4">
+            <p
+              role="status"
+              className="rounded-2xl bg-emerald-600 px-5 py-3 text-center text-sm font-medium text-white shadow-lg"
+            >
+              {success}
+            </p>
+          </div>
+        ) : null}
 
         {notice && (
           <p className="mt-4 rounded-xl bg-zinc-900 px-4 py-3 text-sm text-white">{notice}</p>
@@ -949,6 +997,7 @@ export default function SourcingApp({
                 onAddStock={() => {
                   setBarcode(product.barcode);
                   setNotice(null);
+                  setAddReturn("list");
                   setStep("details");
                 }}
                 onRemove={removeLot}
@@ -984,11 +1033,13 @@ export default function SourcingApp({
             type="button"
             onClick={() => {
               setNotice(null);
+              setSuccess(null);
+              setAddReturn("add-choice");
               setStep("add-choice");
             }}
-            className="inv-ghost rounded-2xl py-4 text-base font-medium"
+            className="inv-ghost rounded-2xl px-2 py-4 text-sm font-medium sm:text-base"
           >
-            Add product
+            Add to inventory
           </button>
         </div>
       </div>
@@ -1997,6 +2048,98 @@ type SellProduct = {
   imageUrl: string | null;
   onHand: number;
 };
+
+function AddToInventory({
+  products,
+  onCancel,
+  onScan,
+  onPick,
+  onNewPack,
+}: {
+  products: SellProduct[];
+  onCancel: () => void;
+  onScan: () => void;
+  onPick: (barcode: string) => void;
+  onNewPack: () => void;
+}) {
+  const [query, setQuery] = useState("");
+  const matches = products.filter((product) => looseInventoryMatch(product, query));
+
+  return (
+    <main className="min-h-dvh inv-page text-zinc-900">
+      <div className="mx-auto max-w-lg px-4 pt-[max(1.5rem,env(safe-area-inset-top))] pb-[max(1.5rem,env(safe-area-inset-bottom))]">
+        <div className="flex items-center justify-between">
+          <h1 className="text-xl font-semibold">Add to inventory</h1>
+          <button
+            type="button"
+            onClick={onCancel}
+            className="rounded-lg px-3 py-2 text-base text-zinc-500"
+          >
+            Cancel
+          </button>
+        </div>
+        <input
+          type="search"
+          aria-label="Search products"
+          value={query}
+          onChange={(event) => setQuery(event.target.value)}
+          placeholder="Search name, SKU, or barcode"
+          autoFocus
+          autoCapitalize="off"
+          autoCorrect="off"
+          spellCheck={false}
+          className="inv-search mt-5 w-full rounded-2xl px-4 py-3 text-base outline-none"
+        />
+        <button
+          type="button"
+          onClick={onScan}
+          className="mt-3 w-full rounded-2xl bg-zinc-900 py-4 text-base font-medium text-white"
+        >
+          Scan barcode
+        </button>
+        <button
+          type="button"
+          onClick={onNewPack}
+          className="inv-ghost mt-3 w-full rounded-2xl py-4 text-base font-medium"
+        >
+          New pack or promo
+        </button>
+        {matches.length === 0 ? (
+          <p className="mt-10 text-center text-sm text-zinc-500">
+            {products.length === 0
+              ? "No products yet. Scan a barcode or add a new pack."
+              : "No products match."}
+          </p>
+        ) : (
+          <ul className="mt-5 space-y-2">
+            {matches.map((product) => (
+              <li key={product.barcode}>
+                <button
+                  type="button"
+                  onClick={() => onPick(product.barcode)}
+                  className="inv-card flex w-full items-center gap-3 rounded-2xl p-3 text-left"
+                >
+                  <span className="flex size-12 shrink-0 items-center justify-center overflow-hidden rounded-lg inv-well">
+                    {product.imageUrl ? (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img src={product.imageUrl} alt="" className="size-full object-contain" />
+                    ) : null}
+                  </span>
+                  <span className="min-w-0 flex-1">
+                    <span className="block text-sm font-medium leading-snug">{product.name}</span>
+                    <span className="mt-0.5 block text-xs text-zinc-500 tabular-nums">
+                      {product.onHand} on hand
+                    </span>
+                  </span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+    </main>
+  );
+}
 
 function SellStock({
   products,

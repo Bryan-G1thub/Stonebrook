@@ -23,6 +23,11 @@ service cloud.firestore {
         allow read, write: if request.auth != null;
       }
 
+      // Second-channel streamer hub is Admin SDK only.
+      match /auctionStreams/{streamId} {
+        allow read, write: if false;
+      }
+
       match /inventory/{docId} {
         allow read, write: if request.auth != null;
       }
