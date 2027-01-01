@@ -26,7 +26,7 @@ import { turboWorkspaceId } from "@/dash/workspace";
 import { inventoryPayload, parseDatabase } from "@/turbo-inventory/parse";
 import { adminDb } from "./admin";
 import { applyBreakPacks } from "./breakPacks";
-import { ingestOrders } from "./client";
+import { dropForeignShopOrders, ingestOrders } from "./client";
 import type { PollStatus, TikTokRawOrder, TikTokTokens } from "./types";
 
 function workspaceId() {
@@ -311,7 +311,7 @@ export async function listRecentStreams(limit = 40): Promise<BreakStream[]> {
 export async function commitStreamPoll(
   streamId: string,
   list: TikTokRawOrder[],
-  opts?: { skipIdle?: boolean },
+  opts?: { skipIdle?: boolean; pruneMissing?: boolean },
 ) {
   const db = adminDb();
   const ref = streamsCol().doc(streamId);
@@ -347,6 +347,18 @@ export async function commitStreamPoll(
       needsPack = true;
     }
 
+    if (opts?.pruneMissing) {
+      const dropped = dropForeignShopOrders(
+        stream.orders,
+        new Set(list.map((order) => order.id)),
+        cutoff,
+      );
+      if (dropped.changed) {
+        stream.orders = dropped.orders;
+        needsPack = true;
+      }
+    }
+
     let ingested = ingestOrders(
       stream,
       list.filter((order) => (order.create_time || 0) * 1000 >= cutoff),
@@ -365,7 +377,7 @@ export async function commitStreamPoll(
 
     const { orders } = ingested;
     let rounds = ingested.rounds;
-    let changed = ingested.changed;
+    let changed = ingested.changed || needsPack;
     let nextBreak = stream.nextBreak ?? null;
 
     if (nextBreak) {
@@ -474,6 +486,72 @@ export async function commitStreamPoll(
 
   if (result?.changed) await publishOverlayAdmin(result.stream);
   return result;
+}
+
+export async function endedStreamsToReconcile(
+  shopCipher: string,
+): Promise<BreakStream[]> {
+  const cutoff = Date.now() - 3 * 24 * 3600e3;
+  const streams = await listRecentStreams(20);
+  const pending: BreakStream[] = [];
+  for (const stream of streams) {
+    if (stream.deletedAt || stream.status !== "ended" || !stream.end) continue;
+    if (stream.end < cutoff) continue;
+    const snap = await streamsCol().doc(stream.id).get();
+    if (snap.data()?.shopCipher === shopCipher) continue;
+    pending.push(stream);
+  }
+  return pending;
+}
+
+export async function reconcileEndedStreamShopOrders(
+  streamId: string,
+  list: TikTokRawOrder[],
+  shopCipher: string,
+) {
+  const db = adminDb();
+  const ref = streamsCol().doc(streamId);
+  await db.runTransaction(async (tx) => {
+    const snap = await tx.get(ref);
+    if (!snap.exists) return;
+    const raw = snap.data() as Record<string, unknown>;
+    const stream = parseStream(snap.id, raw);
+    if (stream.deletedAt || stream.status === "live" || !stream.end) return;
+    if (raw.shopCipher === shopCipher) return;
+
+    const cutoff = stream.start - 60_000;
+    const until = stream.end + 60_000;
+    const windowed = list.filter((order) => {
+      const created = (order.create_time || 0) * 1000;
+      return created >= cutoff && created <= until;
+    });
+    const keptOrders = Object.fromEntries(
+      Object.entries(stream.orders).filter(
+        ([, order]) =>
+          order.manual || (order.created >= cutoff && order.created <= until),
+      ),
+    );
+    stream.orders = keptOrders;
+    const dropped = dropForeignShopOrders(
+      stream.orders,
+      new Set(windowed.map((order) => order.id)),
+      cutoff,
+    );
+    stream.orders = dropped.orders;
+    const ingested = ingestOrders(stream, windowed);
+    tx.set(
+      ref,
+      {
+        ordersJson: packedOrdersJson(ingested.orders),
+        roundsJson: packedRoundsJson(ingested.rounds),
+        orders: FieldValue.delete(),
+        rounds: FieldValue.delete(),
+        shopCipher,
+        updatedAt: FieldValue.serverTimestamp(),
+      },
+      { merge: true },
+    );
+  });
 }
 
 async function publishOverlayAdmin(stream: BreakStream | null) {

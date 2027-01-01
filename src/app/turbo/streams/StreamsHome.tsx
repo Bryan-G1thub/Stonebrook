@@ -193,6 +193,7 @@ function Streams() {
   const [restoringId, setRestoringId] = useState<string | null>(null);
   const [tiktok, setTiktok] = useState<TikTokUiStatus | null>(null);
   const [tiktok2, setTiktok2] = useState<TikTokChannelUiStatus | null>(null);
+  const [sameShop, setSameShop] = useState(false);
   const [connectNote, setConnectNote] = useState<string | null>(null);
   const [now, setNow] = useState(() => Date.now());
   const [view, setView] = useState<CalendarView>("week");
@@ -200,6 +201,13 @@ function Streams() {
   const [channel, setChannel] = useState(0);
   const channelName = CHANNELS[channel] ?? CHANNELS[0];
   const auctions = channel === 1;
+  const mixedShops =
+    sameShop ||
+    Boolean(
+      tiktok?.shopName &&
+        tiktok2?.shopName &&
+        tiktok.shopName === tiktok2.shopName,
+    );
 
   const refresh = useCallback(async () => {
     if (!user) return;
@@ -252,6 +260,30 @@ function Streams() {
       setTiktok(channels.tiktok);
       setTiktok2(channels.tiktok2);
     });
+  }, [user]);
+
+  useEffect(() => {
+    if (!user) return;
+    let cancelled = false;
+    const load = async () => {
+      try {
+        const res = await fetch("/api/tiktok/status");
+        const data = (await res.json()) as {
+          second?: { sameShop?: boolean };
+        };
+        if (!cancelled) setSameShop(data.second?.sameShop === true);
+      } catch {
+        /* shop names still catch a mixed connect */
+      }
+    };
+    void load();
+    const id = window.setInterval(() => {
+      void load();
+    }, 30_000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(id);
+    };
   }, [user]);
 
   useEffect(() => {
@@ -419,9 +451,15 @@ function Streams() {
           </div>
           {auctions ? (
             tiktok2?.connected ? (
-              <p className="mt-3 text-sm text-zinc-500">
-                Connected{tiktok2.shopName ? ` · ${tiktok2.shopName}` : ""}
-              </p>
+              <>
+                <p className="mt-3 text-sm text-zinc-500">Connected</p>
+                <a
+                  href="/api/tiktok/connect?channel=tiktok2"
+                  className="mt-3 inline-flex rounded-full border border-zinc-300 px-4 py-2 text-sm text-zinc-700"
+                >
+                  Reconnect TikTok
+                </a>
+              </>
             ) : tiktok2 && !tiktok2.connected ? (
               <a
                 href="/api/tiktok/connect?channel=tiktok2"
@@ -431,9 +469,15 @@ function Streams() {
               </a>
             ) : null
           ) : tiktok?.connected ? (
-            <p className="mt-3 text-sm text-zinc-500">
-              Connected{tiktok.shopName ? ` · ${tiktok.shopName}` : ""}
-            </p>
+            <>
+              <p className="mt-3 text-sm text-zinc-500">Connected</p>
+              <a
+                href="/api/tiktok/connect"
+                className="mt-3 inline-flex rounded-full border border-zinc-300 px-4 py-2 text-sm text-zinc-700"
+              >
+                Reconnect TikTok
+              </a>
+            </>
           ) : tiktok && !tiktok.connected ? (
             <a
               href="/api/tiktok/connect"
@@ -441,6 +485,13 @@ function Streams() {
             >
               Connect TikTok
             </a>
+          ) : null}
+          {mixedShops ? (
+            <p className="mx-auto mt-4 max-w-xl text-sm text-amber-800">
+              Both channels are using the same TikTok login, so Auctions orders
+              are showing on Turbo TCG. Reconnect Turbo TCG first, then
+              reconnect Turbo TCG Auctions.
+            </p>
           ) : null}
         </section>
 

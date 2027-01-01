@@ -40,19 +40,15 @@ export async function GET(req: NextRequest) {
       );
     }
 
-    let avoidShopCipher: string | undefined;
-    if (channel === "tiktok2") {
-      const { loadTikTokTokens } = await import("@/tiktok/store");
-      avoidShopCipher = (await loadTikTokTokens("tiktok"))?.shop_cipher;
-    }
+    const { loadTikTokTokens } = await import("@/tiktok/store");
+    const otherChannel = channel === "tiktok2" ? "tiktok" : "tiktok2";
+    const avoidShopCipher = (await loadTikTokTokens(otherChannel))?.shop_cipher;
     const tokens = await exchangeAuthCode(code, channel, avoidShopCipher);
-    if (
-      channel === "tiktok2" &&
-      avoidShopCipher &&
-      tokens.shop_cipher === avoidShopCipher
-    ) {
+    if (avoidShopCipher && tokens.shop_cipher === avoidShopCipher) {
       return fail(
-        "That TikTok login is the Breaks shop. Sign into the Auctions shop and connect again.",
+        channel === "tiktok2"
+          ? "That login is Turbo TCG. Sign into Turbo TCG Auctions and connect again."
+          : "That login is Turbo TCG Auctions. Sign into Turbo TCG and connect again.",
       );
     }
     await saveTikTokTokens(tokens, channel);

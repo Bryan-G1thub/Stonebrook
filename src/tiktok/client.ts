@@ -99,7 +99,9 @@ export async function exchangeAuthCode(
   if (!shop) {
     throw new Error(
       avoidShopCipher
-        ? "That TikTok login is the Breaks shop. Sign into the Auctions shop and connect again."
+        ? channel === "tiktok2"
+          ? "That login is Turbo TCG. Sign into Turbo TCG Auctions and connect again."
+          : "That login is Turbo TCG Auctions. Sign into Turbo TCG and connect again."
         : "No shop authorized for this app",
     );
   }
@@ -151,7 +153,10 @@ async function tts(
     timestamp: Math.floor(Date.now() / 1000),
     ...query,
   };
-  if (tokens.shop_cipher && pathname !== "/authorization/202309/shops") {
+  if (pathname !== "/authorization/202309/shops") {
+    if (!tokens.shop_cipher) {
+      throw new Error("TikTok shop is missing. Reconnect this channel.");
+    }
     params.shop_cipher = tokens.shop_cipher;
   }
   const body = bodyObj ? JSON.stringify(bodyObj) : "";
@@ -493,6 +498,24 @@ function nearestBreakRoundId(rounds: Round[], created: number) {
     if (round.start <= created) best = round;
   }
   return best.id;
+}
+
+/** Drop TikTok orders that were not in this shop's complete fetch. Manual sales stay. */
+export function dropForeignShopOrders<T extends { manual?: boolean; created: number }>(
+  orders: Record<string, T>,
+  keepIds: Set<string>,
+  cutoff: number,
+): { orders: Record<string, T>; changed: boolean } {
+  let changed = false;
+  const next: Record<string, T> = {};
+  for (const [id, order] of Object.entries(orders)) {
+    if (order.manual || order.created < cutoff || keepIds.has(id)) {
+      next[id] = order;
+      continue;
+    }
+    changed = true;
+  }
+  return { orders: changed ? next : orders, changed };
 }
 
 export function ingestOrders(

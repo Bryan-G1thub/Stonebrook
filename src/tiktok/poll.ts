@@ -2,17 +2,41 @@ import { STREAM_IDLE_MINUTES, streamIdleEnd } from "@/dash/streamIdle";
 import { ensureFreshTokens, fetchOrdersSinceDetailed } from "./client";
 import {
   commitStreamPoll,
+  endedStreamsToReconcile,
   findLiveStream,
   getPollStatus,
   loadTikTokTokens,
+  reconcileEndedStreamShopOrders,
   saveTikTok2Board,
   saveTikTokTokens,
   writePollStatus,
 } from "./store";
 import { auctionSaleAmount, mapStatus } from "./client";
 
+async function reconcileRecentEndedStreams(
+  tokens: Awaited<ReturnType<typeof loadTikTokTokens>>,
+) {
+  if (!tokens?.shop_cipher) return;
+  const streams = await endedStreamsToReconcile(tokens.shop_cipher);
+  for (const ended of streams) {
+    const since = Math.floor(ended.start / 1000) - 60;
+    const fetched = await fetchOrdersSinceDetailed(tokens, since);
+    const until = (ended.end || Date.now()) + 60_000;
+    const list = fetched.orders.filter(
+      (order) => (order.create_time || 0) * 1000 <= until,
+    );
+    const incomplete =
+      fetched.totalCount != null && fetched.orders.length < fetched.totalCount;
+    if (incomplete) continue;
+    await reconcileEndedStreamShopOrders(ended.id, list, tokens.shop_cipher);
+  }
+}
+
 export async function runTikTokPoll() {
-  const tokens = await loadTikTokTokens();
+  const [tokens, second] = await Promise.all([
+    loadTikTokTokens(),
+    loadTikTokTokens("tiktok2"),
+  ]);
   const stream = await findLiveStream();
   if (!tokens) {
     const idle = stream ? await commitStreamPoll(stream.id, []) : null;
@@ -30,7 +54,38 @@ export async function runTikTokPoll() {
     };
   }
 
+  if (!tokens.shop_cipher) {
+    await writePollStatus({
+      connected: true,
+      shopName: tokens.shop_name || tokens.seller || null,
+      lastPollAt: Date.now(),
+      lastPollOk: false,
+      lastPollMsg:
+        "Turbo TCG TikTok is missing. Reconnect Turbo TCG.",
+    });
+    return { ok: true, skipped: true, reason: "missing-shop" as const };
+  }
+
+  if (second?.shop_cipher && second.shop_cipher === tokens.shop_cipher) {
+    await writePollStatus({
+      connected: true,
+      shopName: tokens.shop_name || tokens.seller || null,
+      lastPollAt: Date.now(),
+      lastPollOk: false,
+      lastPollMsg:
+        "Turbo TCG is using the Auctions TikTok login. Reconnect Turbo TCG.",
+    });
+    return { ok: true, skipped: true, reason: "same-shop" as const };
+  }
+
   if (!stream) {
+    try {
+      const refreshed = await ensureFreshTokens(tokens);
+      if (refreshed.changed) await saveTikTokTokens(refreshed.tokens);
+      await reconcileRecentEndedStreams(refreshed.tokens);
+    } catch (error) {
+      console.error("[tiktok/poll] ended reconcile", error);
+    }
     await writePollStatus({
       connected: true,
       shopName: tokens.shop_name || tokens.seller || null,
@@ -54,7 +109,15 @@ export async function runTikTokPoll() {
       (fetched.totalCount != null && list.length < fetched.totalCount);
     const result = await commitStreamPoll(stream.id, list, {
       skipIdle: incompleteFetch,
+      pruneMissing: !incompleteFetch,
     });
+    if (!incompleteFetch) {
+      try {
+        await reconcileRecentEndedStreams(refreshed.tokens);
+      } catch (error) {
+        console.error("[tiktok/poll] ended reconcile", error);
+      }
+    }
     const orderCount = Object.keys(result?.stream.orders ?? stream.orders).length;
 
     const newestFetched = list.reduce(
@@ -110,6 +173,16 @@ export async function runTikTok2Poll() {
       lastPollMsg: "not connected",
     });
     return { ok: true, skipped: true, reason: "not-connected" as const };
+  }
+
+  if (!tokens.shop_cipher) {
+    await saveTikTok2Board({
+      lastPollAt: Date.now(),
+      lastPollOk: false,
+      lastPollMsg:
+        "Auctions TikTok shop is missing. Reconnect the Auctions shop.",
+    });
+    return { ok: true, skipped: true, reason: "missing-shop" as const };
   }
 
   if (
