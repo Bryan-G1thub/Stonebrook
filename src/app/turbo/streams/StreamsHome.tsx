@@ -2,8 +2,16 @@
 
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
+import { AnimatePresence, motion } from "motion/react";
 import { Suspense, useCallback, useEffect, useMemo, useState } from "react";
+import {
+  listAuctionCalStreams,
+  watchAuctionCalStreams,
+  type AuctionCalStream,
+} from "@/dash/auctionCal";
+import { auctionCalFromBoard } from "@/dash/auctionCalSummary";
 import { DashAuthGate, useDashAuth } from "@/dash/auth";
+import { FlipValue } from "@/dash/FlipValue";
 import { formatMargin, money } from "@/dash/streamCalc";
 import {
   formatClock,
@@ -27,7 +35,26 @@ import {
 const WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"] as const;
 const CHANNELS = ["Turbo TCG", "Turbo TCG Auctions"] as const;
 
+function streamsPath(auctions: boolean) {
+  return auctions ? "/turbo/streams?channel=auctions" : "/turbo/streams";
+}
+
 type CalendarView = "week" | "month";
+
+type CalShow = {
+  id: string;
+  start: number;
+  end: number | null;
+  status: "live" | "ended";
+  rev: number;
+  cost: number;
+  fee: number;
+  net: number;
+  units: number;
+  spins: number;
+  href: string | null;
+  unitLabel: string;
+};
 
 function breakCount(stream: StreamSummary) {
   return stream.rounds.filter((round) => round.breakNumber != null).length;
@@ -35,6 +62,40 @@ function breakCount(stream: StreamSummary) {
 
 function spinCount(stream: StreamSummary) {
   return stream.rounds.reduce((sum, round) => sum + round.n, 0);
+}
+
+function mainShow(stream: StreamSummary): CalShow {
+  return {
+    id: stream.id,
+    start: stream.start,
+    end: stream.end,
+    status: stream.status,
+    rev: stream.totals.rev,
+    cost: stream.totals.cost,
+    fee: stream.totals.fee,
+    net: stream.totals.net,
+    units: breakCount(stream),
+    spins: spinCount(stream),
+    href: `/turbo/streams/${stream.id}`,
+    unitLabel: "breaks",
+  };
+}
+
+function auctionShow(stream: AuctionCalStream): CalShow {
+  return {
+    id: stream.id,
+    start: stream.start,
+    end: stream.end,
+    status: stream.status,
+    rev: stream.rev,
+    cost: stream.cost,
+    fee: stream.fee,
+    net: stream.net,
+    units: stream.wheels,
+    spins: stream.spins,
+    href: `/turbo/streams/auctions/${stream.id}`,
+    unitLabel: "wheels",
+  };
 }
 
 function sameDay(start: number, date: Date) {
@@ -71,8 +132,9 @@ function monthLabel(year: number, month: number) {
   });
 }
 
-function weekLabel(weekStart: Date) {
-  const weekEnd = addDays(weekStart, 6);
+function weekLabel(days: Date[]) {
+  const weekStart = days[0] ?? new Date();
+  const weekEnd = days[days.length - 1] ?? weekStart;
   const start = `${weekStart.getMonth() + 1}/${weekStart.getDate()}`;
   const end = `${weekEnd.getMonth() + 1}/${weekEnd.getDate()}/${weekEnd.getFullYear()}`;
   return `${start} – ${end}`;
@@ -90,14 +152,29 @@ function monthGrid(year: number, month: number) {
   return cells;
 }
 
-function overview(streams: StreamSummary[]) {
+function overview(shows: CalShow[]) {
   return {
-    streams: streams.length,
-    sales: streams.reduce((sum, stream) => sum + stream.totals.rev, 0),
-    net: streams.reduce((sum, stream) => sum + stream.totals.net, 0),
-    breaks: streams.reduce((sum, stream) => sum + breakCount(stream), 0),
-    spins: streams.reduce((sum, stream) => sum + spinCount(stream), 0),
+    streams: shows.length,
+    sales: shows.reduce((sum, show) => sum + show.rev, 0),
+    cost: shows.reduce((sum, show) => sum + show.cost, 0),
+    fee: shows.reduce((sum, show) => sum + show.fee, 0),
+    net: shows.reduce((sum, show) => sum + show.net, 0),
+    units: shows.reduce((sum, show) => sum + show.units, 0),
+    spins: shows.reduce((sum, show) => sum + show.spins, 0),
   };
+}
+
+function averageLabel(streams: AuctionCalStream[]) {
+  const completedWheels = streams.reduce(
+    (sum, stream) => sum + stream.completedWheels,
+    0,
+  );
+  const completedSpins = streams.reduce(
+    (sum, stream) => sum + stream.completedSpins,
+    0,
+  );
+  if (!completedWheels) return "—";
+  return (Math.round((completedSpins / completedWheels) * 10) / 10).toFixed(1);
 }
 
 function Metric({ label, value }: { label: string; value: string }) {
@@ -107,21 +184,73 @@ function Metric({ label, value }: { label: string; value: string }) {
         {label}
       </p>
       <p className="turbo-num mt-2 text-2xl">
-        {value}
+        <FlipValue value={value} />
       </p>
     </div>
   );
 }
 
+function ShowBits({
+  show,
+  now,
+  compact,
+}: {
+  show: CalShow;
+  now: number;
+  compact?: boolean;
+}) {
+  const live = show.status === "live";
+  const uptime = formatUptime(show.start, live ? now : show.end || now);
+  return (
+    <>
+      <p
+        className={`font-medium leading-tight text-zinc-900 ${compact ? "text-[10px] sm:text-sm" : "text-[11px] sm:text-sm"}`}
+      >
+        {formatClock(show.start)}
+        {live ? " · Live" : ""}
+      </p>
+      <p
+        className={`mt-0.5 leading-tight text-zinc-500 ${compact ? "text-[10px] sm:text-xs" : "text-[11px] sm:text-xs"}`}
+      >
+        {uptime}
+      </p>
+      <p
+        className={`turbo-num mt-1 text-zinc-900 ${compact ? "text-[11px] sm:text-sm" : "text-xs sm:text-base"}`}
+      >
+        {money(show.rev)}
+      </p>
+      <p
+        className={`turbo-num mt-0.5 ${compact ? "text-[11px] sm:text-sm" : "text-xs sm:text-base"} ${
+          show.net >= 0 ? "text-emerald-700" : "text-red-600"
+        }`}
+      >
+        {money(show.net)}
+      </p>
+      <p
+        className={`turbo-num mt-0.5 ${compact ? "text-[11px] sm:text-sm" : "text-xs sm:text-base"} ${
+          show.net >= 0 ? "text-emerald-700" : "text-red-600"
+        }`}
+      >
+        {formatMargin(show.net, show.rev)}
+      </p>
+      {!compact && (
+        <p className="mt-1 hidden text-xs text-zinc-500 sm:block">
+          {show.units} {show.unitLabel} · {show.spins} spins
+        </p>
+      )}
+    </>
+  );
+}
+
 function DayCell({
   date,
-  streams,
+  shows,
   now,
   muted,
   compact,
 }: {
   date: Date;
-  streams: StreamSummary[];
+  shows: CalShow[];
   now: number;
   muted?: boolean;
   compact?: boolean;
@@ -136,51 +265,78 @@ function DayCell({
       <p className={`cal-day-num ${compact ? "text-sm" : "text-base"}`}>
         {date.getDate()}
       </p>
-      {streams.map((stream) => {
-        const live = stream.status === "live";
-        const uptime = formatUptime(
-          stream.start,
-          live ? now : stream.end || now,
-        );
-        return (
-          <Link
-            key={stream.id}
-            href={`/turbo/streams/${stream.id}`}
-            className="cal-stream"
-          >
-            <p className={`font-medium leading-tight text-zinc-900 ${compact ? "text-[10px] sm:text-sm" : "text-[11px] sm:text-sm"}`}>
-              {formatClock(stream.start)}
-              {live ? " · Live" : ""}
-            </p>
-            <p className={`mt-0.5 leading-tight text-zinc-500 ${compact ? "text-[10px] sm:text-xs" : "text-[11px] sm:text-xs"}`}>
-              {uptime}
-            </p>
-            <p className={`turbo-num mt-1 text-zinc-900 ${compact ? "text-[11px] sm:text-sm" : "text-xs sm:text-base"}`}>
-              {money(stream.totals.rev)}
-            </p>
-            <p
-              className={`turbo-num mt-0.5 ${compact ? "text-[11px] sm:text-sm" : "text-xs sm:text-base"} ${
-                stream.totals.net >= 0 ? "text-emerald-700" : "text-red-600"
-              }`}
-            >
-              {money(stream.totals.net)}
-            </p>
-            <p
-              className={`turbo-num mt-0.5 ${compact ? "text-[11px] sm:text-sm" : "text-xs sm:text-base"} ${
-                stream.totals.net >= 0 ? "text-emerald-700" : "text-red-600"
-              }`}
-            >
-              {formatMargin(stream.totals.net, stream.totals.rev)}
-            </p>
-            {!compact && (
-              <p className="mt-1 hidden text-xs text-zinc-500 sm:block">
-                {breakCount(stream)} breaks · {spinCount(stream)} spins
-              </p>
-            )}
+      {shows.map((show) =>
+        show.href ? (
+          <Link key={show.id} href={show.href} className="cal-stream">
+            <ShowBits show={show} now={now} compact={compact} />
           </Link>
+        ) : (
+          <div key={show.id} className="cal-stream">
+            <ShowBits show={show} now={now} compact={compact} />
+          </div>
+        ),
+      )}
+    </div>
+  );
+}
+
+function DayBreakdown({
+  days,
+  shows,
+  unitLabel,
+  extra,
+}: {
+  days: Date[];
+  shows: CalShow[];
+  unitLabel: string;
+  extra?: (dayShows: CalShow[]) => string | null;
+}) {
+  const rows = days
+    .map((date) => ({
+      date,
+      shows: shows.filter((show) => sameDay(show.start, date)),
+    }))
+    .filter((row) => row.shows.length > 0);
+
+  if (rows.length === 0) {
+    return (
+      <p className="mt-4 text-sm text-zinc-500">No streams in this range.</p>
+    );
+  }
+
+  return (
+    <ul className="mt-4 space-y-2">
+      {rows.map((row) => {
+        const stats = overview(row.shows);
+        const extraLabel = extra?.(row.shows) || null;
+        return (
+          <li
+            key={row.date.toISOString()}
+            className="cal-metric rounded-2xl px-4 py-3"
+          >
+            <div className="flex flex-wrap items-baseline justify-between gap-2">
+              <p className="font-medium">
+                {row.date.toLocaleDateString(undefined, {
+                  weekday: "long",
+                  month: "short",
+                  day: "numeric",
+                })}
+              </p>
+              <p className="text-sm text-zinc-500">
+                {stats.streams} {stats.streams === 1 ? "stream" : "streams"}
+              </p>
+            </div>
+            <p className="mt-1 text-sm text-zinc-600">
+              {money(stats.sales)} sales · {money(stats.cost)} cost ·{" "}
+              {money(stats.fee)} fees · {money(stats.net)} net ·{" "}
+              {formatMargin(stats.net, stats.sales)} · {stats.units} {unitLabel}{" "}
+              · {stats.spins} spins
+              {extraLabel ? ` · ${extraLabel}` : ""}
+            </p>
+          </li>
         );
       })}
-    </div>
+    </ul>
   );
 }
 
@@ -190,8 +346,11 @@ function Streams() {
   const search = useSearchParams();
   const [streams, setStreams] = useState<StreamSummary[]>([]);
   const [deleted, setDeleted] = useState<StreamSummary[]>([]);
+  const [auctionStreams, setAuctionStreams] = useState<AuctionCalStream[]>([]);
   const [loading, setLoading] = useState(true);
+  const [auctionLoading, setAuctionLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [auctionError, setAuctionError] = useState<string | null>(null);
   const [restoringId, setRestoringId] = useState<string | null>(null);
   const [tiktok, setTiktok] = useState<TikTokUiStatus | null>(null);
   const [tiktok2, setTiktok2] = useState<TikTokChannelUiStatus | null>(null);
@@ -201,19 +360,13 @@ function Streams() {
   const [now, setNow] = useState(() => Date.now());
   const [view, setView] = useState<CalendarView>("week");
   const [cursor, setCursor] = useState(() => startOfDay(new Date()));
-  const [channel, setChannel] = useState(0);
+  const [channel, setChannel] = useState(() =>
+    search.get("channel") === "auctions" ? 1 : 0,
+  );
+  const [slideDir, setSlideDir] = useState(1);
+  const [grownArrow, setGrownArrow] = useState<"prev" | "next" | null>(null);
   const channelName = CHANNELS[channel] ?? CHANNELS[0];
   const auctions = channel === 1;
-  const auctionShowStart = new Date(2026, 11, 31, 14, 15).getTime();
-  const auctionShowEnd = new Date(2026, 11, 31, 19, 45).getTime();
-  const auctionShowOrders = (auctionsBoard?.orders || []).filter(
-    (order) =>
-      order.created >= auctionShowStart && order.created <= auctionShowEnd,
-  );
-  const auctionShowSales = auctionShowOrders.reduce(
-    (sum, order) => sum + (order.status === "paid" ? order.amount : 0),
-    0,
-  );
   const mixedShops =
     sameShop ||
     Boolean(
@@ -221,6 +374,37 @@ function Streams() {
         tiktok2?.shopName &&
         tiktok.shopName === tiktok2.shopName,
     );
+
+  const loadAuctions = useCallback(async () => {
+    if (!user) return;
+    setAuctionLoading(true);
+    setAuctionError(null);
+    try {
+      try {
+        const token = await user.getIdToken();
+        const res = await fetch("/api/turbo/auction-streams", {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        const data = (await res.json()) as {
+          streams?: AuctionCalStream[];
+          error?: string;
+        };
+        if (res.ok) {
+          setAuctionStreams(data.streams || []);
+          return;
+        }
+      } catch {
+        /* local Next may not have Firebase Admin */
+      }
+      const next = await listAuctionCalStreams();
+      if (next.length > 0) setAuctionStreams(next);
+    } catch (caught) {
+      console.error("[streams] auctions", caught);
+      setAuctionError("Couldn't load Auctions streams.");
+    } finally {
+      setAuctionLoading(false);
+    }
+  }, [user]);
 
   const refresh = useCallback(async () => {
     if (!user) return;
@@ -270,6 +454,22 @@ function Streams() {
 
   useEffect(() => {
     if (!user) return;
+    void loadAuctions();
+    return watchAuctionCalStreams(
+      (next) => {
+        if (next.length === 0) return;
+        setAuctionStreams(next);
+        setAuctionLoading(false);
+        setAuctionError(null);
+      },
+      () => {
+        void loadAuctions();
+      },
+    );
+  }, [user, loadAuctions]);
+
+  useEffect(() => {
+    if (!user) return;
     return watchTikTokChannels((channels) => {
       setTiktok(channels.tiktok);
       setTiktok2(channels.tiktok2);
@@ -314,26 +514,68 @@ function Streams() {
     }
     if (search.get("tiktok2") === "connected") {
       setConnectNote("Second TikTok channel connected.");
-      router.replace("/turbo/streams");
+      router.replace(streamsPath(true));
       return;
     }
     if (status === "error") {
       setError(search.get("msg") || "TikTok connect failed.");
-      router.replace("/turbo/streams");
+      router.replace(streamsPath(search.get("channel") === "auctions"));
     }
   }, [search, router]);
 
+  useEffect(() => {
+    setChannel(search.get("channel") === "auctions" ? 1 : 0);
+  }, [search]);
+
   const live = streams.find((stream) => stream.status === "live") ?? null;
+  const boardShows = useMemo(
+    () =>
+      auctionsBoard
+        ? auctionCalFromBoard(auctionsBoard.orders, auctionsBoard.lastPollAt)
+        : [],
+    [auctionsBoard],
+  );
 
   useEffect(() => {
-    if (!live) return;
+    const usingBoard =
+      auctionStreams.length > 0 &&
+      auctionStreams.every((stream) => stream.id.startsWith("board-"));
+    if (usingBoard) {
+      if (boardShows.length === 0) return;
+      setAuctionStreams((current) => {
+        const same =
+          current.length === boardShows.length &&
+          current.every(
+            (stream, index) =>
+              stream.id === boardShows[index]?.id &&
+              stream.rev === boardShows[index]?.rev &&
+              stream.spins === boardShows[index]?.spins &&
+              stream.net === boardShows[index]?.net,
+          );
+        return same ? current : boardShows;
+      });
+      return;
+    }
+    if (auctionStreams.length > 0) return;
+    if (boardShows.length === 0) return;
+    if (!auctionError && auctionLoading) return;
+    setAuctionStreams(boardShows);
+    setAuctionError(null);
+    setAuctionLoading(false);
+  }, [auctionStreams, boardShows, auctionError, auctionLoading]);
+
+  const auctionLive =
+    auctionStreams.find((stream) => stream.status === "live") ?? null;
+
+  useEffect(() => {
+    if (!live && !auctionLive) return;
     const id = window.setInterval(() => setNow(Date.now()), 30_000);
     return () => window.clearInterval(id);
-  }, [live?.id]);
+  }, [live?.id, auctionLive?.id]);
 
   useEffect(() => {
     if (!user) return;
-    if (!live && !auctions) return;
+    if (!live && !auctionLive) return;
     let cancelled = false;
     const tick = async () => {
       try {
@@ -353,44 +595,97 @@ function Streams() {
       cancelled = true;
       window.clearInterval(id);
     };
-  }, [user, live, auctions]);
+  }, [user, live, auctionLive]);
 
   const weekStart = useMemo(() => startOfWeek(cursor), [cursor]);
   const weekDays = useMemo(
     () => Array.from({ length: 7 }, (_, index) => addDays(weekStart, index)),
     [weekStart],
   );
+  const weekViewDays = useMemo(
+    () =>
+      weekDays.filter(
+        (date) =>
+          date.getMonth() === cursor.getMonth() &&
+          date.getFullYear() === cursor.getFullYear(),
+      ),
+    [weekDays, cursor],
+  );
   const monthDays = useMemo(
     () => monthGrid(cursor.getFullYear(), cursor.getMonth()),
     [cursor],
   );
 
-  const visibleDays = view === "week" ? weekDays : monthDays;
+  const visibleDays = view === "week" ? weekViewDays : monthDays;
+  const channelShows = useMemo(
+    () => (auctions ? auctionStreams.map(auctionShow) : streams.map(mainShow)),
+    [auctions, auctionStreams, streams],
+  );
 
-  const visibleStreams = useMemo(() => {
+  const visibleShows = useMemo(() => {
     if (view === "week") {
-      const start = weekStart.getTime();
-      const end = addDays(weekStart, 7).getTime();
-      return streams.filter(
-        (stream) => stream.start >= start && stream.start < end,
-      );
+      return channelShows.filter((show) => {
+        const date = new Date(show.start);
+        return (
+          date.getMonth() === cursor.getMonth() &&
+          date.getFullYear() === cursor.getFullYear() &&
+          weekViewDays.some((day) => sameDay(show.start, day))
+        );
+      });
     }
-    return streams.filter((stream) => {
-      const date = new Date(stream.start);
+    return channelShows.filter((show) => {
+      const date = new Date(show.start);
       return (
         date.getFullYear() === cursor.getFullYear() &&
         date.getMonth() === cursor.getMonth()
       );
     });
-  }, [streams, view, weekStart, cursor]);
+  }, [channelShows, view, weekViewDays, cursor]);
 
-  const stats = overview(visibleStreams);
+  const stats = overview(visibleShows);
+  const visibleAuctionStreams = useMemo(() => {
+    if (!auctions) return [];
+    const ids = new Set(visibleShows.map((show) => show.id));
+    return auctionStreams.filter((stream) => ids.has(stream.id));
+  }, [auctions, auctionStreams, visibleShows]);
 
   const shift = (delta: number) => {
     setCursor((current) => {
-      if (view === "week") return addDays(current, delta * 7);
-      return new Date(current.getFullYear(), current.getMonth() + delta, 1);
+      if (view !== "week") {
+        return new Date(current.getFullYear(), current.getMonth() + delta, 1);
+      }
+      const start = startOfWeek(current);
+      const days = Array.from({ length: 7 }, (_, index) => addDays(start, index));
+      const inMonth = days.filter(
+        (date) =>
+          date.getMonth() === current.getMonth() &&
+          date.getFullYear() === current.getFullYear(),
+      );
+      if (delta < 0) {
+        const first = inMonth[0];
+        if (first && first.getTime() !== start.getTime()) {
+          return addDays(first, -1);
+        }
+        return addDays(current, -7);
+      }
+      const last = inMonth[inMonth.length - 1];
+      const weekEnd = days[6];
+      if (last && weekEnd && last.getTime() !== weekEnd.getTime()) {
+        return addDays(last, 1);
+      }
+      return addDays(current, 7);
     });
+  };
+
+  const switchChannel = (delta: number, arrow: "prev" | "next") => {
+    setGrownArrow(arrow);
+    setSlideDir(delta);
+    const next = (channel + delta + CHANNELS.length) % CHANNELS.length;
+    setChannel(next);
+    router.replace(streamsPath(next === 1));
+    window.setTimeout(() => {
+      setGrownArrow((current) => (current === arrow ? null : current));
+    }, 280);
   };
 
   const onRestore = async (stream: StreamSummary) => {
@@ -406,6 +701,9 @@ function Streams() {
       setRestoringId(null);
     }
   };
+
+  const calendarLoading = auctions ? auctionLoading : loading;
+  const unitLabel = auctions ? "wheels" : "breaks";
 
   return (
     <main className="min-h-dvh bg-white text-zinc-900">
@@ -455,296 +753,456 @@ function Streams() {
           </div>
         )}
 
-        <section className="mt-8 text-center">
+        <div className="mt-8">
           <div className="flex items-center justify-center gap-3 sm:gap-5">
             <button
               type="button"
-              onClick={() => setChannel((current) => (current + 1) % CHANNELS.length)}
-              className="turbo-icon flex size-10 items-center justify-center rounded-full text-2xl"
+              onClick={() => switchChannel(-1, "prev")}
+              className={`channel-arrow turbo-icon flex size-10 items-center justify-center rounded-full text-2xl ${
+                grownArrow === "prev" ? "channel-arrow-grow" : ""
+              }`}
               aria-label="Previous channel"
             >
               ‹
             </button>
-            <h2 className="min-w-0 text-3xl font-semibold tracking-tight sm:text-4xl">
-              {channelName}
-            </h2>
+            <div className="channel-stage min-w-0 w-[13.5rem] sm:w-[22rem]">
+              <AnimatePresence initial={false} mode="wait" custom={slideDir}>
+                <motion.h2
+                  key={channelName}
+                  custom={slideDir}
+                  variants={{
+                    enter: (dir: number) => ({
+                      x: dir > 0 ? 48 : -48,
+                      opacity: 0,
+                    }),
+                    center: { x: 0, opacity: 1 },
+                    exit: (dir: number) => ({
+                      x: dir > 0 ? -48 : 48,
+                      opacity: 0,
+                    }),
+                  }}
+                  initial="enter"
+                  animate="center"
+                  exit="exit"
+                  transition={{ duration: 0.32, ease: [0.22, 1, 0.36, 1] }}
+                  className="min-w-0 text-center text-3xl font-semibold tracking-tight sm:text-4xl"
+                >
+                  {channelName}
+                </motion.h2>
+              </AnimatePresence>
+            </div>
             <button
               type="button"
-              onClick={() => setChannel((current) => (current + 1) % CHANNELS.length)}
-              className="turbo-icon flex size-10 items-center justify-center rounded-full text-2xl"
+              onClick={() => switchChannel(1, "next")}
+              className={`channel-arrow turbo-icon flex size-10 items-center justify-center rounded-full text-2xl ${
+                grownArrow === "next" ? "channel-arrow-grow" : ""
+              }`}
               aria-label="Next channel"
             >
               ›
             </button>
           </div>
-          {auctions ? (
-            tiktok2?.connected ? (
-              <>
-                <p className="mt-3 text-sm text-zinc-500">Connected</p>
-                <a
-                  href="/api/tiktok/connect?channel=tiktok2"
-                  className="mt-3 inline-flex rounded-full border border-zinc-300 px-4 py-2 text-sm text-zinc-700"
-                >
-                  Reconnect TikTok
-                </a>
-              </>
-            ) : tiktok2 && !tiktok2.connected ? (
-              <a
-                href="/api/tiktok/connect?channel=tiktok2"
-                className="mt-3 inline-flex rounded-full border border-zinc-300 px-4 py-2 text-sm text-zinc-700"
-              >
-                Connect TikTok
-              </a>
-            ) : null
-          ) : tiktok?.connected ? (
-            <>
-              <p className="mt-3 text-sm text-zinc-500">Connected</p>
-              <a
-                href="/api/tiktok/connect"
-                className="mt-3 inline-flex rounded-full border border-zinc-300 px-4 py-2 text-sm text-zinc-700"
-              >
-                Reconnect TikTok
-              </a>
-            </>
-          ) : tiktok && !tiktok.connected ? (
-            <a
-              href="/api/tiktok/connect"
-              className="mt-3 inline-flex rounded-full border border-zinc-300 px-4 py-2 text-sm text-zinc-700"
-            >
-              Connect TikTok
-            </a>
-          ) : null}
-          {mixedShops ? (
-            <p className="mx-auto mt-4 max-w-xl text-sm text-amber-800">
-              Both channels are using the same TikTok login, so Auctions orders
-              are showing on Turbo TCG. Reconnect Turbo TCG first, then
-              reconnect Turbo TCG Auctions.
-            </p>
-          ) : null}
-        </section>
 
-        {auctions ? (
-          <section className="mt-8">
-            <div className="grid grid-cols-2 gap-3 lg:grid-cols-3">
-              <Metric
-                label="Orders"
-                value={String(auctionShowOrders.length)}
-              />
-              <Metric label="Sales" value={money(auctionShowSales)} />
-              <Metric
-                label="Last pull"
-                value={
-                  auctionsBoard?.lastPollAt
-                    ? formatClock(auctionsBoard.lastPollAt)
-                    : "—"
-                }
-              />
-            </div>
-            <ul className="mt-6 space-y-2">
-              {auctionShowOrders.slice(0, 80).map((order) => (
-                <li
-                  key={order.id}
-                  className="rounded-2xl bg-zinc-50 px-3 py-2 text-sm"
-                >
-                  <p className="font-medium break-words">
-                    {order.productName || "Sale"}
+          <div className="channel-stage">
+            <AnimatePresence initial={false} mode="wait" custom={slideDir}>
+              <motion.div
+                key={channel}
+                custom={slideDir}
+                variants={{
+                  enter: (dir: number) => ({
+                    x: dir > 0 ? 84 : -84,
+                    opacity: 0,
+                  }),
+                  center: { x: 0, opacity: 1 },
+                  exit: (dir: number) => ({
+                    x: dir > 0 ? -84 : 84,
+                    opacity: 0,
+                  }),
+                }}
+                initial="enter"
+                animate="center"
+                exit="exit"
+                transition={{ duration: 0.38, ease: [0.22, 1, 0.36, 1] }}
+              >
+              <section className="text-center">
+                {auctions ? (
+                  tiktok2?.connected ? (
+                    <>
+                      <p className="mt-3 text-sm text-zinc-500">Connected</p>
+                      <a
+                        href="/api/tiktok/connect?channel=tiktok2"
+                        className="mt-3 inline-flex rounded-full border border-zinc-300 px-4 py-2 text-sm text-zinc-700"
+                      >
+                        Reconnect TikTok
+                      </a>
+                    </>
+                  ) : tiktok2 && !tiktok2.connected ? (
+                    <a
+                      href="/api/tiktok/connect?channel=tiktok2"
+                      className="mt-3 inline-flex rounded-full border border-zinc-300 px-4 py-2 text-sm text-zinc-700"
+                    >
+                      Connect TikTok
+                    </a>
+                  ) : null
+                ) : tiktok?.connected ? (
+                  <>
+                    <p className="mt-3 text-sm text-zinc-500">Connected</p>
+                    <a
+                      href="/api/tiktok/connect"
+                      className="mt-3 inline-flex rounded-full border border-zinc-300 px-4 py-2 text-sm text-zinc-700"
+                    >
+                      Reconnect TikTok
+                    </a>
+                  </>
+                ) : tiktok && !tiktok.connected ? (
+                  <a
+                    href="/api/tiktok/connect"
+                    className="mt-3 inline-flex rounded-full border border-zinc-300 px-4 py-2 text-sm text-zinc-700"
+                  >
+                    Connect TikTok
+                  </a>
+                ) : null}
+                {mixedShops ? (
+                  <p className="mx-auto mt-4 max-w-xl text-sm text-amber-800">
+                    Both channels are using the same TikTok login, so Auctions
+                    orders are showing on Turbo TCG. Reconnect Turbo TCG first,
+                    then reconnect Turbo TCG Auctions.
                   </p>
-                  <p className="mt-0.5 text-zinc-500">
-                    {money(order.amount)} · {formatClock(order.created)}
-                  </p>
-                </li>
-              ))}
-            </ul>
-          </section>
-        ) : live ? (
-          <section className="cal-live mt-6 rounded-3xl p-5 sm:p-6">
-            <div className="flex flex-wrap items-start justify-between gap-4">
-              <div className="min-w-0">
-                <p className="inline-flex items-center gap-2 text-xs font-semibold tracking-[0.16em] text-white/70 uppercase">
-                  <span className="size-1.5 animate-pulse rounded-full bg-emerald-400" />
-                  Live now
-                </p>
-                <h2 className="mt-3 truncate text-2xl font-semibold tracking-tight sm:text-3xl">
-                  {formatStreamTitle(live.start)}
-                </h2>
-                <p className="mt-1 text-sm text-white/55">
-                  Live · {formatUptime(live.start, now)}
-                </p>
-              </div>
-              <div className="flex w-full flex-col gap-2 sm:w-auto sm:min-w-52">
-                <Link
-                  href={`/turbo/streams/${live.id}`}
-                  className="cal-go flex items-center justify-center rounded-2xl px-5 py-3 text-sm font-medium"
-                >
-                  Manage Stream
-                </Link>
-              </div>
-            </div>
-            <div className="mt-5 grid grid-cols-2 gap-3 lg:grid-cols-4">
-              <Metric label="Revenue" value={money(live.totals.rev)} />
-              <Metric label="Net profit" value={money(live.totals.net)} />
-              <Metric label="Breaks" value={String(breakCount(live))} />
-              <Metric label="Spins" value={String(spinCount(live))} />
-            </div>
-            <div className="mt-4 flex justify-end">
-              <div className="text-right">
-                <p className="text-[11px] tracking-[0.14em] text-white/55 uppercase">
-                  Margin
-                </p>
-                <p className="turbo-num mt-1 text-3xl">
-                  {formatMargin(live.totals.net, live.totals.rev)}
-                </p>
-              </div>
-            </div>
-          </section>
-        ) : (
-          <p className="mt-6 text-sm text-zinc-500">
-            The streamer starts and ends the show from the streamer hub.
-          </p>
-        )}
+                ) : null}
+              </section>
 
-        {!auctions && (
-        <section className="mt-8">
-          <div className="flex flex-wrap items-end justify-between gap-3">
-            <div>
-              <p className="text-sm font-medium text-zinc-500">
-                {channelName} · {view === "week" ? "Week" : "Month"}
-              </p>
-              <h2 className="mt-1 text-xl font-semibold tracking-tight">
-                {view === "week"
-                  ? weekLabel(weekStart)
-                  : monthLabel(cursor.getFullYear(), cursor.getMonth())}
-              </h2>
-            </div>
-            <div className="flex items-center gap-2">
-              <div className="cal-seg flex rounded-full p-1">
-                <button
-                  type="button"
-                  onClick={() => setView("week")}
-                  className={`rounded-full px-3 py-1.5 text-sm ${
-                    view === "week"
-                      ? "break-chip break-chip-active"
-                      : "text-zinc-600"
-                  }`}
-                >
-                  Week
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setView("month")}
-                  className={`rounded-full px-3 py-1.5 text-sm ${
-                    view === "month"
-                      ? "break-chip break-chip-active"
-                      : "text-zinc-600"
-                  }`}
-                >
-                  Month
-                </button>
-              </div>
-              <button
-                type="button"
-                onClick={() => shift(-1)}
-                className="turbo-icon flex size-10 items-center justify-center rounded-full text-lg"
-                aria-label={view === "week" ? "Previous week" : "Previous month"}
-              >
-                ‹
-              </button>
-              <button
-                type="button"
-                onClick={() => shift(1)}
-                className="turbo-icon flex size-10 items-center justify-center rounded-full text-lg"
-                aria-label={view === "week" ? "Next week" : "Next month"}
-              >
-                ›
-              </button>
-            </div>
-          </div>
-
-          <div className="mt-4 grid grid-cols-2 gap-3 lg:grid-cols-6">
-            <Metric label="Streams" value={String(stats.streams)} />
-            <Metric label="Revenue" value={money(stats.sales)} />
-            <Metric label="Net profit" value={money(stats.net)} />
-            <Metric label="Margin" value={formatMargin(stats.net, stats.sales)} />
-            <Metric label="Breaks" value={String(stats.breaks)} />
-            <Metric label="Spins" value={String(stats.spins)} />
-          </div>
-
-          {loading ? (
-            <p className="mt-4 text-sm text-zinc-500">Loading…</p>
-          ) : (
-            <div className="cal-grid-wrap mt-4">
-              <div className="cal-grid">
-                {WEEKDAYS.map((day) => (
-                  <p key={day} className="cal-grid-head">
-                    {day}
-                  </p>
-                ))}
-                {view === "week"
-                  ? weekDays.map((date) => (
-                      <DayCell
-                        key={date.toISOString()}
-                        date={date}
-                        streams={streams.filter((stream) =>
-                          sameDay(stream.start, date),
-                        )}
-                        now={now}
-                      />
-                    ))
-                  : visibleDays.map((date) => (
-                      <DayCell
-                        key={date.toISOString()}
-                        date={date}
-                        streams={streams.filter((stream) =>
-                          sameDay(stream.start, date),
-                        )}
-                        now={now}
-                        muted={date.getMonth() !== cursor.getMonth()}
-                        compact
-                      />
-                    ))}
-              </div>
-            </div>
-          )}
-        </section>
-        )}
-
-        {!auctions && deleted.length > 0 && (
-          <section className="mt-8">
-            <h2 className="text-sm font-medium text-zinc-500">
-              Recently deleted
-            </h2>
-            <p className="mt-1 text-xs text-zinc-500">
-              Gone for good after 7 days.
-            </p>
-            <ul className="mt-3 grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
-              {deleted.map((stream) => (
-                <li
-                  key={stream.id}
-                  className="flex items-center gap-3 rounded-2xl border border-dashed border-zinc-300 px-4 py-3"
-                >
-                  <div className="min-w-0 flex-1">
-                    <p className="truncate font-medium text-zinc-700">
-                      {formatStreamDate(stream.start)} ·{" "}
-                      {formatStreamTitle(stream.start)}
-                    </p>
-                    <p className="mt-0.5 text-xs text-zinc-500">
-                      {trashDaysLeft(stream.deletedAt || 0)}d left ·{" "}
-                      {money(stream.totals.net)}
-                    </p>
-                  </div>
+              {auctions && auctionError && auctionStreams.length === 0 ? (
+                <div className="mt-4 rounded-2xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
+                  <p>{auctionError}</p>
                   <button
                     type="button"
-                    disabled={restoringId === stream.id}
-                    onClick={() => void onRestore(stream)}
-                    className="shrink-0 rounded-lg px-3 py-2 text-xs font-medium text-zinc-700 disabled:opacity-50"
+                    onClick={() => void loadAuctions()}
+                    className="mt-2 rounded-full border border-red-200 bg-white px-3 py-1.5 text-sm text-red-800"
                   >
-                    {restoringId === stream.id ? "…" : "Restore"}
+                    Try again
                   </button>
-                </li>
-              ))}
-            </ul>
-          </section>
-        )}
+                </div>
+              ) : null}
+
+              {auctions ? (
+                auctionLive ? (
+                  <section className="cal-live mt-6 rounded-3xl p-5 sm:p-6">
+                    <div className="flex flex-wrap items-start justify-between gap-4">
+                      <div className="min-w-0">
+                        <p className="inline-flex items-center gap-2 text-xs font-semibold tracking-[0.16em] text-white/70 uppercase">
+                          <span className="size-1.5 animate-pulse rounded-full bg-emerald-400" />
+                          Live now
+                        </p>
+                        <h2 className="mt-3 truncate text-2xl font-semibold tracking-tight sm:text-3xl">
+                          {formatStreamTitle(auctionLive.start)}
+                        </h2>
+                        <p className="mt-1 text-sm text-white/55">
+                          Live · {formatUptime(auctionLive.start, now)}
+                        </p>
+                      </div>
+                      <div className="flex w-full flex-col gap-2 sm:w-auto sm:min-w-52">
+                        <Link
+                          href={`/turbo/streams/auctions/${auctionLive.id}`}
+                          className="cal-go flex items-center justify-center rounded-2xl px-5 py-3 text-sm font-medium"
+                        >
+                          Manage Stream
+                        </Link>
+                      </div>
+                    </div>
+                    <div className="mt-5 grid grid-cols-2 gap-3 lg:grid-cols-4">
+                      <Metric label="Revenue" value={money(auctionLive.rev)} />
+                      <Metric label="Net profit" value={money(auctionLive.net)} />
+                      <Metric label="Wheels" value={String(auctionLive.wheels)} />
+                      <Metric label="Spins" value={String(auctionLive.spins)} />
+                    </div>
+                    <div className="mt-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
+                      <Metric label="Cost" value={money(auctionLive.cost)} />
+                      <Metric label="Fees" value={money(auctionLive.fee)} />
+                      <Metric
+                        label="Avg spins"
+                        value={
+                          auctionLive.averageSpins == null
+                            ? "—"
+                            : auctionLive.averageSpins.toFixed(1)
+                        }
+                      />
+                      <Metric
+                        label="Margin"
+                        value={formatMargin(auctionLive.net, auctionLive.rev)}
+                      />
+                    </div>
+                  </section>
+                ) : (
+                  <p className="mt-6 text-sm text-zinc-500">
+                    The streamer starts and ends the show from the streamer hub.
+                  </p>
+                )
+              ) : live ? (
+                <section className="cal-live mt-6 rounded-3xl p-5 sm:p-6">
+                  <div className="flex flex-wrap items-start justify-between gap-4">
+                    <div className="min-w-0">
+                      <p className="inline-flex items-center gap-2 text-xs font-semibold tracking-[0.16em] text-white/70 uppercase">
+                        <span className="size-1.5 animate-pulse rounded-full bg-emerald-400" />
+                        Live now
+                      </p>
+                      <h2 className="mt-3 truncate text-2xl font-semibold tracking-tight sm:text-3xl">
+                        {formatStreamTitle(live.start)}
+                      </h2>
+                      <p className="mt-1 text-sm text-white/55">
+                        Live · {formatUptime(live.start, now)}
+                      </p>
+                    </div>
+                    <div className="flex w-full flex-col gap-2 sm:w-auto sm:min-w-52">
+                      <Link
+                        href={`/turbo/streams/${live.id}`}
+                        className="cal-go flex items-center justify-center rounded-2xl px-5 py-3 text-sm font-medium"
+                      >
+                        Manage Stream
+                      </Link>
+                    </div>
+                  </div>
+                  <div className="mt-5 grid grid-cols-2 gap-3 lg:grid-cols-4">
+                    <Metric label="Revenue" value={money(live.totals.rev)} />
+                    <Metric label="Net profit" value={money(live.totals.net)} />
+                    <Metric label="Breaks" value={String(breakCount(live))} />
+                    <Metric label="Spins" value={String(spinCount(live))} />
+                  </div>
+                  <div className="mt-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
+                    <Metric label="Cost" value={money(live.totals.cost)} />
+                    <Metric label="Fees" value={money(live.totals.fee)} />
+                    <Metric
+                      label="Spins / break"
+                      value={
+                        breakCount(live)
+                          ? (spinCount(live) / breakCount(live)).toFixed(1)
+                          : "—"
+                      }
+                    />
+                    <Metric
+                      label="Margin"
+                      value={formatMargin(live.totals.net, live.totals.rev)}
+                    />
+                  </div>
+                </section>
+              ) : (
+                <p className="mt-6 text-sm text-zinc-500">
+                  The streamer starts and ends the show from the streamer hub.
+                </p>
+              )}
+
+              <section className="mt-8">
+                <div className="flex flex-wrap items-end justify-between gap-3">
+                  <div>
+                    <p className="text-sm font-medium text-zinc-500">
+                      {channelName} · {view === "week" ? "Week" : "Month"}
+                    </p>
+                    <h2 className="mt-1 text-xl font-semibold tracking-tight">
+                      {view === "week"
+                        ? weekLabel(weekViewDays)
+                        : monthLabel(cursor.getFullYear(), cursor.getMonth())}
+                    </h2>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <div className="cal-seg flex rounded-full p-1">
+                      <button
+                        type="button"
+                        onClick={() => setView("week")}
+                        className={`rounded-full px-3 py-1.5 text-sm ${
+                          view === "week"
+                            ? "break-chip break-chip-active"
+                            : "text-zinc-600"
+                        }`}
+                      >
+                        Week
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setView("month")}
+                        className={`rounded-full px-3 py-1.5 text-sm ${
+                          view === "month"
+                            ? "break-chip break-chip-active"
+                            : "text-zinc-600"
+                        }`}
+                      >
+                        Month
+                      </button>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => shift(-1)}
+                      className="turbo-icon flex size-10 items-center justify-center rounded-full text-lg"
+                      aria-label={
+                        view === "week" ? "Previous week" : "Previous month"
+                      }
+                    >
+                      ‹
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => shift(1)}
+                      className="turbo-icon flex size-10 items-center justify-center rounded-full text-lg"
+                      aria-label={
+                        view === "week" ? "Next week" : "Next month"
+                      }
+                    >
+                      ›
+                    </button>
+                  </div>
+                </div>
+
+                <div className="mt-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
+                  <Metric label="Streams" value={String(stats.streams)} />
+                  <Metric label="Revenue" value={money(stats.sales)} />
+                  <Metric label="Cost" value={money(stats.cost)} />
+                  <Metric label="Fees" value={money(stats.fee)} />
+                  <Metric label="Net profit" value={money(stats.net)} />
+                  <Metric
+                    label="Margin"
+                    value={formatMargin(stats.net, stats.sales)}
+                  />
+                  <Metric
+                    label={auctions ? "Wheels" : "Breaks"}
+                    value={String(stats.units)}
+                  />
+                  <Metric label="Spins" value={String(stats.spins)} />
+                  {auctions ? (
+                    <Metric
+                      label="Avg spins"
+                      value={averageLabel(visibleAuctionStreams)}
+                    />
+                  ) : (
+                    <Metric
+                      label="Spins / break"
+                      value={
+                        stats.units
+                          ? (stats.spins / stats.units).toFixed(1)
+                          : "—"
+                      }
+                    />
+                  )}
+                </div>
+
+                {calendarLoading ? (
+                  <p className="mt-4 text-sm text-zinc-500">Loading…</p>
+                ) : (
+                  <div className="cal-grid-wrap mt-4">
+                    <div
+                      className={`cal-grid ${view === "week" ? "cal-grid-clip" : ""}`}
+                      style={
+                        view === "week"
+                          ? {
+                              gridTemplateColumns: `repeat(${Math.max(weekViewDays.length, 1)}, minmax(0, 1fr))`,
+                            }
+                          : undefined
+                      }
+                    >
+                      {(view === "week"
+                        ? weekViewDays.map(
+                            (date) => WEEKDAYS[(date.getDay() + 6) % 7],
+                          )
+                        : WEEKDAYS
+                      ).map((day) => (
+                        <p key={day} className="cal-grid-head">
+                          {day}
+                        </p>
+                      ))}
+                      {view === "week"
+                        ? weekViewDays.map((date) => (
+                            <DayCell
+                              key={date.toISOString()}
+                              date={date}
+                              shows={channelShows.filter((show) =>
+                                sameDay(show.start, date),
+                              )}
+                              now={now}
+                            />
+                          ))
+                        : visibleDays.map((date) => (
+                            <DayCell
+                              key={date.toISOString()}
+                              date={date}
+                              shows={
+                                date.getMonth() === cursor.getMonth()
+                                  ? channelShows.filter((show) =>
+                                      sameDay(show.start, date),
+                                    )
+                                  : []
+                              }
+                              now={now}
+                              muted={date.getMonth() !== cursor.getMonth()}
+                              compact
+                            />
+                          ))}
+                    </div>
+                  </div>
+                )}
+
+                {!calendarLoading ? (
+                  <DayBreakdown
+                    days={view === "week" ? weekViewDays : monthDays.filter((date) => date.getMonth() === cursor.getMonth())}
+                    shows={visibleShows}
+                    unitLabel={unitLabel}
+                    extra={
+                      auctions
+                        ? (dayShows) => {
+                            const ids = new Set(dayShows.map((show) => show.id));
+                            const avg = averageLabel(
+                              auctionStreams.filter((stream) => ids.has(stream.id)),
+                            );
+                            return avg === "—" ? null : `${avg} avg spins`;
+                          }
+                        : (dayShows) => {
+                            const dayStats = overview(dayShows);
+                            return dayStats.units
+                              ? `${(dayStats.spins / dayStats.units).toFixed(1)} spins / break`
+                              : null;
+                          }
+                    }
+                  />
+                ) : null}
+              </section>
+
+              {!auctions && deleted.length > 0 && (
+                <section className="mt-8">
+                  <h2 className="text-sm font-medium text-zinc-500">
+                    Recently deleted
+                  </h2>
+                  <p className="mt-1 text-xs text-zinc-500">
+                    Gone for good after 7 days.
+                  </p>
+                  <ul className="mt-3 grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+                    {deleted.map((stream) => (
+                      <li
+                        key={stream.id}
+                        className="flex items-center gap-3 rounded-2xl border border-dashed border-zinc-300 px-4 py-3"
+                      >
+                        <div className="min-w-0 flex-1">
+                          <p className="truncate font-medium text-zinc-700">
+                            {formatStreamDate(stream.start)} ·{" "}
+                            {formatStreamTitle(stream.start)}
+                          </p>
+                          <p className="mt-0.5 text-xs text-zinc-500">
+                            {trashDaysLeft(stream.deletedAt || 0)}d left ·{" "}
+                            {money(stream.totals.net)}
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          disabled={restoringId === stream.id}
+                          onClick={() => void onRestore(stream)}
+                          className="shrink-0 rounded-lg px-3 py-2 text-xs font-medium text-zinc-700 disabled:opacity-50"
+                        >
+                          {restoringId === stream.id ? "…" : "Restore"}
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                </section>
+              )}
+            </motion.div>
+          </AnimatePresence>
+          </div>
+        </div>
       </div>
     </main>
   );

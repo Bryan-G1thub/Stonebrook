@@ -57,5 +57,11 @@ if (split.wheels[0]?.prizeCost !== 20) {
 if (split.wheels[0]?.rev !== 52) {
   throw new Error("wheel sales should be sale price only");
 }
+if (split.completedWheels !== 1 || split.completedSpins !== 1) {
+  throw new Error("average should use completed wheels only");
+}
+if (split.averageSpins !== 1) {
+  throw new Error(`expected average 1, got ${split.averageSpins}`);
+}
 
 console.log("auction wheels ok");

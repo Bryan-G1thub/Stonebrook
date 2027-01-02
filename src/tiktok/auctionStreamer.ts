@@ -8,6 +8,7 @@ import {
   mapStatus,
 } from "./client";
 import { loadTikTokTokens, saveTikTokTokens } from "./store";
+import { summarizeAuctionStream } from "@/dash/auctionCalSummary";
 import { cleanAuctionTitle } from "./auctionWheels";
 import type { TikTokRawOrder } from "./types";
 
@@ -152,6 +153,36 @@ function mapOrder(raw: TikTokRawOrder): AuctionOrder {
   };
 }
 
+export async function getAuctionStream(
+  streamId: string,
+): Promise<AuctionStream | null> {
+  const snap = await streamRef(streamId).get();
+  if (!snap.exists) return null;
+  return parseStream(snap.id, snap.data() as Record<string, unknown>);
+}
+
+export async function listAuctionStreams(): Promise<AuctionStream[]> {
+  const snap = await streamsCol().get();
+  return snap.docs
+    .map((docSnap) =>
+      parseStream(docSnap.id, docSnap.data() as Record<string, unknown>),
+    )
+    .sort((a, b) => b.start - a.start);
+}
+
+export async function publishAuctionCal() {
+  const streams = await listAuctionStreams();
+  const summaries = streams.map((stream) => summarizeAuctionStream(stream));
+  await metaRef().set(
+    {
+      auctionCalJson: JSON.stringify(summaries),
+      updatedAt: Date.now(),
+    },
+    { merge: true },
+  );
+  return summaries;
+}
+
 export async function findLiveAuctionStream(): Promise<AuctionStream | null> {
   const snap = await streamsCol().where("status", "==", "live").limit(5).get();
   if (snap.empty) return null;
@@ -200,6 +231,9 @@ export async function startAuctionStream(startedAt?: number | null) {
     { auctionCurrentStreamId: id, updatedAt: Date.now() },
     { merge: true },
   );
+  await publishAuctionCal().catch((error) => {
+    console.error("[auction] calendar", error);
+  });
   return parseStream(id, {
     name: "Turbo TCG Auctions",
     start,
@@ -225,6 +259,9 @@ export async function setAuctionPrizeCost(roundId: string, cost: number) {
     },
     { merge: true },
   );
+  await publishAuctionCal().catch((error) => {
+    console.error("[auction] calendar", error);
+  });
   return prizeCosts;
 }
 
@@ -244,6 +281,9 @@ export async function endAuctionStream() {
     { auctionCurrentStreamId: null, updatedAt: Date.now() },
     { merge: true },
   );
+  await publishAuctionCal().catch((error) => {
+    console.error("[auction] calendar", error);
+  });
   return end;
 }
 
@@ -262,6 +302,9 @@ export async function setAuctionStreamStart(startedAt: number) {
     },
     { merge: true },
   );
+  await publishAuctionCal().catch((error) => {
+    console.error("[auction] calendar", error);
+  });
   return start;
 }
 
@@ -336,6 +379,9 @@ export async function pollLiveAuctionStream() {
       },
       { merge: true },
     );
+    await publishAuctionCal().catch((error) => {
+      console.error("[auction] calendar", error);
+    });
     return {
       live: true as const,
       stream: {

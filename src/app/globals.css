@@ -102,6 +102,31 @@ html.dark {
   line-height: 1;
 }
 
+.flip-value {
+  display: inline-flex;
+  align-items: flex-end;
+  font-variant-numeric: tabular-nums;
+}
+
+.flip-char {
+  position: relative;
+  display: inline-block;
+  overflow: hidden;
+  height: 1em;
+  min-width: 0.62em;
+  vertical-align: bottom;
+}
+
+.flip-char-face {
+  display: block;
+  line-height: 1;
+}
+
+.flip-sym {
+  display: inline-block;
+  line-height: 1;
+}
+
 .turbo-lift {
   transition:
     transform 180ms ease,
@@ -216,6 +241,10 @@ html.dark {
   .cal-grid {
     min-width: 40rem;
   }
+
+  .cal-grid-clip {
+    min-width: 0;
+  }
 }
 
 .cal-grid-head,
@@ -225,6 +254,22 @@ html.dark {
 }
 
 .cal-grid > :nth-child(7n) {
+  border-right: 0;
+}
+
+.cal-grid-clip {
+  grid-template-columns: repeat(var(--cal-cols, 7), minmax(0, 1fr));
+}
+
+.cal-grid-clip > :nth-child(7n) {
+  border-right: 1px solid #e4e4e7;
+}
+
+.cal-grid-clip > :nth-child(n) {
+  border-right: 1px solid #e4e4e7;
+}
+
+.cal-grid-clip > :nth-child(var(--cal-cols, 7) n) {
   border-right: 0;
 }
 
@@ -284,6 +329,26 @@ html.dark {
 
 .cal-stream + .cal-stream {
   margin-top: 0.7rem;
+}
+
+.channel-stage {
+  overflow: hidden;
+}
+
+.channel-arrow {
+  transition:
+    transform 180ms ease,
+    border-color 180ms ease,
+    color 180ms ease;
+}
+
+.channel-arrow:hover {
+  transform: scale(1.08);
+}
+
+.channel-arrow:active,
+.channel-arrow-grow {
+  transform: scale(1.2);
 }
 
 .cal-live {
@@ -379,6 +444,25 @@ html.dark {
   color: #fafafa;
 }
 
+.hub-reveal {
+  opacity: 0;
+  transform: translateY(16px);
+  transition:
+    opacity 0.5s ease,
+    transform 0.5s ease;
+}
+
+.hub-reveal-in {
+  opacity: 1;
+  transform: none;
+}
+
+.hub-card-live-auction {
+  border: 2px solid #059669;
+  background: #f0fdf4;
+  box-shadow: 0 0 0 4px rgba(16, 185, 129, 0.12);
+}
+
 html.dark .turbo-icon,
 html.dark .ops-btn,
 html.dark .break-chip {
@@ -433,7 +517,8 @@ html.dark .hub-card {
 }
 
 html.dark .cal-grid-head,
-html.dark .cal-day {
+html.dark .cal-day,
+html.dark .cal-grid-clip > :nth-child(n) {
   border-color: #3f3f46;
 }
 
@@ -449,6 +534,12 @@ html.dark .cal-day-today .cal-day-num {
 html.dark .hub-card-live {
   background: #18181b;
   border-color: #fafafa;
+}
+
+html.dark .hub-card-live-auction {
+  background: #052e1f;
+  border-color: #34d399;
+  box-shadow: 0 0 0 4px rgba(52, 211, 153, 0.16);
 }
 
 html.dark .cal-seg {
@@ -479,9 +570,16 @@ html.dark .hub-save {
   .turbo-lift,
   .turbo-lift:hover,
   .inv-card,
-  .cal-day {
+  .cal-day,
+  .hub-reveal,
+  .hub-reveal-in,
+  .channel-arrow,
+  .channel-arrow:hover,
+  .channel-arrow:active,
+  .channel-arrow-grow {
     transition: none;
     transform: none;
+    opacity: 1;
   }
 }
 

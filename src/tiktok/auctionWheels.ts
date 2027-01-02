@@ -36,7 +36,22 @@ export type AuctionWheelSummary = {
   fee: number;
   net: number;
   gemCount: number;
+  completedWheels: number;
+  completedSpins: number;
+  averageSpins: number | null;
 };
+
+/** Completed wheels only: total gem-pack spins divided by wheels that finished. */
+export function completedWheelSpinAverage(wheels: AuctionWheel[]) {
+  const completed = wheels.filter((wheel) => !wheel.open);
+  const spins = completed.reduce((sum, wheel) => sum + wheel.gemCount, 0);
+  return {
+    completedWheels: completed.length,
+    completedSpins: spins,
+    averageSpins:
+      completed.length > 0 ? Math.round((spins / completed.length) * 10) / 10 : null,
+  };
+}
 
 export function cleanAuctionTitle(name: string | null | undefined) {
   if (!name) return "";
@@ -167,6 +182,7 @@ export function splitAuctionWheels(
     { rev: 0, cost: 0, fee: 0, net: 0, gemCount: 0 },
   );
 
+  const average = completedWheelSpinAverage(wheels);
   return {
     wheels,
     giveaways,
@@ -175,6 +191,9 @@ export function splitAuctionWheels(
     fee: r2(summary.fee),
     net: r2(summary.net),
     gemCount: summary.gemCount,
+    completedWheels: average.completedWheels,
+    completedSpins: average.completedSpins,
+    averageSpins: average.averageSpins,
   };
 }
 

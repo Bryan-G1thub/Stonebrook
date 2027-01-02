@@ -77,6 +77,14 @@ export async function GET(req: NextRequest) {
                 ? secondSettled.reason.message
                 : "tiktok2 poll failed",
           };
+    try {
+      const { findLiveAuctionStream, pollLiveAuctionStream } = await import(
+        "@/tiktok/auctionStreamer"
+      );
+      if (await findLiveAuctionStream()) await pollLiveAuctionStream();
+    } catch (error) {
+      console.error("[tiktok/poll] auctions stream", error);
+    }
     return NextResponse.json({ ...mainSettled.value, second });
   } catch (error) {
     const message = error instanceof Error ? error.message : "poll failed";
