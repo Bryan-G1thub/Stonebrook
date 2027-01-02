@@ -82,6 +82,7 @@ export function applyBreakPacks(
           unitPrice: 0,
           fifo: true,
           fifoCostCents: cost.fifoCostCents,
+          fifoUnitCosts: cost.fifoUnitCosts,
           amount: Math.round(cost.fifoCostCents) / 100,
         };
       }

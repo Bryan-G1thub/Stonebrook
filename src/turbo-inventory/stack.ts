@@ -1,7 +1,10 @@
 import type { Lot, StockLocation } from "./types";
 
 export function lotLocation(lot: Lot): StockLocation {
-  return lot.location === "turbo-tcg" ? "turbo-tcg" : "main";
+  if (lot.location === "turbo-tcg" || lot.location === "auctions") {
+    return lot.location;
+  }
+  return "main";
 }
 
 export function lotsForBarcode(

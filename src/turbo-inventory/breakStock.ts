@@ -43,9 +43,9 @@ function productName(database: InventoryDatabase, barcode: string) {
 }
 
 function shortageLotId(barcode: string, location?: StockLocation) {
-  return location === "turbo-tcg"
-    ? `shortage-turbo-tcg-${barcode}`
-    : `shortage-${barcode}`;
+  if (location === "turbo-tcg") return `shortage-turbo-tcg-${barcode}`;
+  if (location === "auctions") return `shortage-auctions-${barcode}`;
+  return `shortage-${barcode}`;
 }
 
 function ensureShortageLot(
@@ -111,7 +111,12 @@ export function consumeBreakUnits(
   let sales = database.sales.slice();
   let fifoCostCents = 0;
   let left = qtyWanted;
-  const channel = location === "turbo-tcg" ? "Turbo TCG" : "Main";
+  const channel =
+    location === "turbo-tcg"
+      ? "Turbo TCG"
+      : location === "auctions"
+        ? "Auctions"
+        : "Main";
 
   while (left > 0) {
     const lot = bottomLot(lots, barcode, location);
@@ -201,7 +206,7 @@ function matchingBreakSales(sales: Sale[], roundId: string, barcode: string) {
   return sales
     .filter(
       (sale) =>
-        sale.kind === "break" &&
+        (sale.kind === "break" || (!sale.kind && Boolean(sale.roundId))) &&
         sale.roundId === roundId &&
         barcodesMatch(sale.barcode, barcode),
     )
@@ -259,6 +264,17 @@ export function fifoCostForLine(
   );
 }
 
+export function fifoUnitsForLine(
+  database: InventoryDatabase,
+  roundId: string,
+  barcode: string,
+) {
+  return matchingBreakSales(database.sales, roundId, barcode)
+    .slice()
+    .reverse()
+    .map((sale) => sale.unitCostCents);
+}
+
 export type BreakPull = {
   barcode: string;
   name: string;
@@ -280,7 +296,10 @@ export type ApplyRoundResult = {
   database: InventoryDatabase;
   inventoryApplied: Record<string, number>;
   inventorySkus: Record<string, string>;
-  lineCosts: Record<string, { fifoCostCents: number; mapped: boolean }>;
+  lineCosts: Record<
+    string,
+    { fifoCostCents: number; fifoUnitCosts: number[]; mapped: boolean }
+  >;
   lastUnmapped: LastUnmapped[];
   shortages: ShortageEvent[];
 };
@@ -321,8 +340,10 @@ export function applyRoundPacks(
   };
   const inventoryApplied: Record<string, number> = {};
   const inventorySkus: Record<string, string> = {};
-  const lineCosts: Record<string, { fifoCostCents: number; mapped: boolean }> =
-    {};
+  const lineCosts: Record<
+    string,
+    { fifoCostCents: number; fifoUnitCosts: number[]; mapped: boolean }
+  > = {};
   const lastUnmapped: LastUnmapped[] = [];
   const shortages: ShortageEvent[] = [];
   const seen = new Set<string>();
@@ -340,40 +361,6 @@ export function applyRoundPacks(
       input.roundId,
       barcode,
     ).length;
-    // Sales are the source of truth: leftover sales from earlier saves must
-    // restore even when inventoryApplied already matches the streamer qty.
-    const already = salesAlready;
-    // #region agent log
-    fetch("http://127.0.0.1:7272/ingest/fa613cc3-6161-43d2-aa4a-8a2dbaf5b5b1", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "X-Debug-Session-Id": "568b64",
-      },
-      body: JSON.stringify({
-        sessionId: "568b64",
-        runId: "post-fix",
-        hypothesisId: "A,B,C",
-        location: "breakStock.ts:applyRoundPacks",
-        message: "delta consume inputs",
-        data: {
-          roundId: input.roundId,
-          barcode,
-          name,
-          newQty,
-          recorded,
-          salesAlready,
-          already,
-          delta: newQty - already,
-          previousApplied,
-          salesForRound: next.sales.filter(
-            (sale) => sale.kind === "break" && sale.roundId === input.roundId,
-          ).length,
-        },
-        timestamp: Date.now(),
-      }),
-    }).catch(() => {});
-    // #endregion
     const ctx = {
       streamId: input.streamId,
       streamName: input.streamName,
@@ -383,58 +370,44 @@ export function applyRoundPacks(
       soldAt,
       location,
     };
-    const delta = newQty - already;
-    if (delta > 0) {
-      const consumed = consumeBreakUnits(next, barcode, delta, ctx);
-      next = consumed.database;
-      if (consumed.shortage) shortages.push(consumed.shortage);
-    } else if (delta < 0) {
+    // Leftover sales restore even when inventoryApplied already matches.
+    // If sales are missing, inventoryApplied still blocks a second full pull.
+    if (salesAlready > newQty) {
       const restored = restoreBreakUnits(
         next,
         barcode,
-        -delta,
+        salesAlready - newQty,
         input.roundId,
         name,
         location,
       );
       next = restored.database;
+    } else {
+      const already = Math.max(salesAlready, recorded);
+      const delta = newQty - already;
+      if (delta > 0) {
+        const consumed = consumeBreakUnits(next, barcode, delta, ctx);
+        next = consumed.database;
+        if (consumed.shortage) shortages.push(consumed.shortage);
+      } else if (delta < 0) {
+        const restored = restoreBreakUnits(
+          next,
+          barcode,
+          -delta,
+          input.roundId,
+          name,
+          location,
+        );
+        next = restored.database;
+      }
     }
     inventoryApplied[barcode] = newQty;
     inventorySkus[barcode] = barcode;
     lineCosts[barcode] = {
       fifoCostCents: fifoCostForLine(next, input.roundId, barcode),
+      fifoUnitCosts: fifoUnitsForLine(next, input.roundId, barcode),
       mapped: true,
     };
-    // #region agent log
-    fetch("http://127.0.0.1:7272/ingest/fa613cc3-6161-43d2-aa4a-8a2dbaf5b5b1", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "X-Debug-Session-Id": "568b64",
-      },
-      body: JSON.stringify({
-        sessionId: "568b64",
-        runId: "post-fix",
-        hypothesisId: "B,C",
-        location: "breakStock.ts:applyRoundPacks:after",
-        message: "fifo cost after delta",
-        data: {
-          roundId: input.roundId,
-          barcode,
-          newQty,
-          fifoCostCents: lineCosts[barcode].fifoCostCents,
-          matchingSales: matchingBreakSales(next.sales, input.roundId, barcode).map(
-            (sale) => ({
-              barcode: sale.barcode,
-              unitCostCents: sale.unitCostCents,
-              presetName: sale.presetName ?? null,
-            }),
-          ),
-        },
-        timestamp: Date.now(),
-      }),
-    }).catch(() => {});
-    // #endregion
   }
 
   // Products removed from the break: restore whatever was already consumed.

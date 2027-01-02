@@ -10,7 +10,7 @@ import {
 } from "./types";
 
 function isLocation(value: unknown): value is StockLocation {
-  return value === "main" || value === "turbo-tcg";
+  return value === "main" || value === "turbo-tcg" || value === "auctions";
 }
 
 function isProduct(value: unknown): value is Product {

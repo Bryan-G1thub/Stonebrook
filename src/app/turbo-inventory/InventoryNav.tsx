@@ -4,6 +4,7 @@ const LINKS = [
   { href: "/turbo-inventory", id: "all", label: "Everything" },
   { href: "/turbo-inventory/main", id: "main", label: "Main" },
   { href: "/turbo-inventory/turbo-tcg", id: "turbo-tcg", label: "Turbo TCG" },
+  { href: "/turbo-inventory/auctions", id: "auctions", label: "Auctions" },
   { href: "/turbo-inventory/history", id: "history", label: "History" },
   { href: "/turbo-inventory/sold", id: "sold", label: "Sold" },
 ] as const;

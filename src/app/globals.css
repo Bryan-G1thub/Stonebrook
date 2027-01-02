@@ -426,6 +426,19 @@ html.dark {
   color: #fafafa;
 }
 
+.hub-side {
+  align-self: start;
+}
+
+@media (min-width: 768px) {
+  .hub-side {
+    position: sticky;
+    top: 1rem;
+    max-height: calc(100dvh - 2rem);
+    overflow-y: auto;
+  }
+}
+
 .hub-live .text-zinc-500,
 .hub-live .text-zinc-400,
 .hub-live .text-emerald-700 {

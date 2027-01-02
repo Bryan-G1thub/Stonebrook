@@ -72,6 +72,18 @@ if (!after30.shortages.some((event) => event.qtyShort === 5)) {
   throw new Error("expected shortage of 5");
 }
 
+const missingSales = save(
+  { ...after30.database, sales: [] },
+  30,
+  after30.inventoryApplied,
+  after30.inventorySkus,
+);
+if (unitsOnHand(missingSales.database.lots, BARCODE) !== -5) {
+  throw new Error(
+    `missing sales must not pull again, got ${unitsOnHand(missingSales.database.lots, BARCODE)}`,
+  );
+}
+
 const after30Again = save(
   after30.database,
   30,

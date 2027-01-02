@@ -10,7 +10,7 @@ export type Product = {
   sku?: string;
 };
 
-export type StockLocation = "main" | "turbo-tcg";
+export type StockLocation = "main" | "turbo-tcg" | "auctions";
 
 export type Lot = {
   id: string;

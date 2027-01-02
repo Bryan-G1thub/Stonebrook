@@ -13,6 +13,8 @@ export type CostLine = {
   /** Break pack cost came from inventory FIFO, not a typed unit price. */
   fifo?: boolean;
   fifoCostCents?: number;
+  /** FIFO unit costs in cents, oldest consumed unit first. */
+  fifoUnitCosts?: number[];
 };
 
 export type Round = {

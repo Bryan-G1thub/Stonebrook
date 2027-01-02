@@ -80,6 +80,53 @@ function RippedList({
   );
 }
 
+function Reveal({
+  children,
+  className = "",
+}: {
+  children: React.ReactNode;
+  className?: string;
+}) {
+  const ref = useRef<HTMLDivElement | null>(null);
+  const [shown, setShown] = useState(false);
+
+  useEffect(() => {
+    const node = ref.current;
+    if (!node) return;
+    if (
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches ||
+      typeof IntersectionObserver === "undefined"
+    ) {
+      setShown(true);
+      return;
+    }
+    const observer = new IntersectionObserver(
+      ([entry]) => {
+        if (!entry?.isIntersecting) return;
+        setShown(true);
+        observer.disconnect();
+      },
+      { threshold: 0.12, rootMargin: "0px 0px -6% 0px" },
+    );
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, []);
+
+  return (
+    <div
+      ref={ref}
+      className={`hub-reveal ${shown ? "hub-reveal-in" : ""} ${className}`}
+    >
+      {children}
+    </div>
+  );
+}
+
+function formatAverage(value: number | null) {
+  if (value == null) return "—";
+  return Number.isInteger(value) ? String(value) : value.toFixed(1);
+}
+
 function formatWhen(start: number, end: number | null) {
   const startLabel = new Date(start).toLocaleString(undefined, {
     weekday: "short",
@@ -434,7 +481,7 @@ export default function StreamerHome() {
             <p className="text-xs font-medium tracking-[0.16em] text-zinc-500 uppercase">
               Streamer hub
             </p>
-            <h1 className="mt-1 text-3xl font-semibold tracking-tight">
+            <h1 className="mt-1 text-3xl font-semibold tracking-tight md:text-4xl">
               Turbo TCG
             </h1>
             <p className="mt-1 text-lg font-semibold tracking-tight">
@@ -451,7 +498,7 @@ export default function StreamerHome() {
         )}
 
         <div className="mt-6 md:grid md:grid-cols-[minmax(18rem,22rem)_minmax(0,1fr)] md:items-start md:gap-6">
-        <div className="md:sticky md:top-4">
+        <div className="hub-side">
         {live === false && !error && (
           <section className="hub-card mt-5 rounded-3xl p-5">
             <p className="text-xs font-medium tracking-[0.16em] text-zinc-500 uppercase">
@@ -549,12 +596,12 @@ export default function StreamerHome() {
         )}
 
         {stream && (
-            <section className="hub-live rounded-3xl p-5">
+            <section className="hub-live rounded-3xl p-5 sm:p-6">
               <p className="inline-flex items-center gap-2 text-xs font-semibold tracking-[0.16em] text-white/70 uppercase">
                 <span className="size-1.5 animate-pulse rounded-full bg-emerald-400" />
                 Live
               </p>
-              <h2 className="mt-2 text-xl font-semibold">
+              <h2 className="mt-2 text-2xl font-semibold">
                 {formatStreamTitle(stream.start)}
               </h2>
               <p className="mt-1 text-sm text-white/55">
@@ -603,6 +650,47 @@ export default function StreamerHome() {
                   onChange={setMineView}
                 />
               ) : null}
+              <p className="mt-4 text-xs tracking-wide text-white/45 uppercase">
+                Sales
+              </p>
+              <p className="turbo-num mt-2 text-4xl">
+                {money(stream.salesTotal)}
+              </p>
+              <div className="mt-5 rounded-2xl bg-white/10 px-4 py-4">
+                <p className="text-[11px] tracking-wide text-white/45 uppercase">
+                  Spins / break
+                </p>
+                <p className="turbo-num mt-2 text-5xl">
+                  {formatAverage(
+                    stream.breakCount
+                      ? stream.spinsTotal / stream.breakCount
+                      : null,
+                  )}
+                </p>
+                <p className="mt-2 text-sm text-white/60">
+                  {stream.spinsTotal} spin
+                  {stream.spinsTotal === 1 ? "" : "s"}
+                  {" ÷ "}
+                  {stream.breakCount} break
+                  {stream.breakCount === 1 ? "" : "s"}
+                </p>
+              </div>
+              <p className="mt-3 text-sm text-white/55">
+                {stream.breakCount} break
+                {stream.breakCount === 1 ? "" : "s"}
+                {" · "}
+                {stream.spinsTotal} spin
+                {stream.spinsTotal === 1 ? "" : "s"}
+                {" · "}
+                {stream.packsRipped || 0} ripped
+              </p>
+              <p className="mt-4 text-xs tracking-wide text-white/45 uppercase">
+                Ripped
+              </p>
+              <RippedList
+                rows={stream.ripped || []}
+                empty="No packs counted yet."
+              />
               <button
                 type="button"
                 disabled={streamBusy || !key}
@@ -633,25 +721,12 @@ export default function StreamerHome() {
               >
                 {streamBusy ? "Ending…" : "End stream"}
               </button>
-              <p className="mt-3 text-xs tracking-wide text-zinc-500 uppercase">
-                Revenue
-              </p>
-              <p className="turbo-num mt-2 text-3xl">
-                {money(stream.salesTotal)}
-              </p>
-              <p className="mt-4 text-xs tracking-wide text-zinc-500 uppercase">
-                Ripped
-              </p>
-              <RippedList
-                rows={stream.ripped || []}
-                empty="No packs counted yet."
-              />
             </section>
         )}
         </div>
 
         {stream && (
-            <ul className="mt-5 space-y-3 lg:mt-0">
+            <ul className="mt-5 space-y-4 md:mt-0">
               {stream.breaks.length === 0 ? (
                 <li className="hub-card rounded-3xl px-4 py-8 text-center text-sm text-zinc-500">
                   Waiting for break # orders…
@@ -660,12 +735,13 @@ export default function StreamerHome() {
                 stream.breaks.map((row) => {
                   const current = live === true && row.id === stream.liveBreakId;
                   return (
-                  <li
-                    key={row.id}
+                  <li key={row.id}>
+                  <Reveal>
+                  <section
                     aria-current={current ? "true" : undefined}
-                    className={`hub-card rounded-3xl p-5 ${
+                    className={`hub-card rounded-3xl p-5 sm:p-6 ${
                       current
-                        ? "hub-card-live"
+                        ? "hub-card-live hub-card-live-auction"
                         : row.upcoming
                           ? "opacity-80"
                           : row.duplicate
@@ -674,33 +750,40 @@ export default function StreamerHome() {
                     }`}
                   >
                     <div className="flex items-start justify-between gap-3">
-                      <div>
+                      <div className="min-w-0">
                         {current ? (
-                          <p className="mb-1 inline-flex items-center gap-1.5 rounded-full bg-emerald-600 px-2.5 py-1 text-xs font-semibold tracking-wide text-white uppercase">
+                          <p className="mb-2 inline-flex items-center gap-1.5 rounded-full bg-emerald-600 px-2.5 py-1 text-xs font-semibold tracking-wide text-white uppercase">
                             <span className="size-1.5 animate-pulse rounded-full bg-white" />
                             Live now
                           </p>
                         ) : row.upcoming ? (
-                          <p className="mb-1 inline-flex rounded-full bg-zinc-100 px-2.5 py-0.5 text-[11px] font-semibold tracking-wide text-zinc-600 uppercase">
+                          <p className="mb-2 inline-flex rounded-full bg-zinc-100 px-2.5 py-0.5 text-[11px] font-semibold tracking-wide text-zinc-600 uppercase">
                             Up next
                           </p>
-                        ) : null}
-                        <p className={`break-num leading-none ${current ? "text-4xl" : "text-3xl"}`}>
+                        ) : (
+                          <p className="mb-2 inline-flex rounded-full bg-zinc-100 px-2.5 py-0.5 text-[11px] font-semibold tracking-wide text-zinc-600 uppercase">
+                            Break done
+                          </p>
+                        )}
+                        <p className={`break-num leading-none ${current ? "text-5xl" : "text-4xl"}`}>
                           {row.label}
                         </p>
                         {row.upcoming ? (
-                          <p className="mt-1 text-sm text-zinc-500">
+                          <p className="mt-2 text-sm text-zinc-500">
                             Waiting for orders. Packs count once this break starts.
                           </p>
                         ) : null}
                       </div>
                       {row.upcoming ? null : (
                         <div className="text-right">
-                          <p className="text-[11px] tracking-wide text-zinc-500 uppercase">
-                            Revenue
+                          <p className="text-[11px] tracking-wide text-zinc-400 uppercase">
+                            Sales
                           </p>
-                          <p className="turbo-num mt-1 text-xl">
+                          <p className="turbo-num mt-1 text-3xl">
                             {money(row.sales)}
+                          </p>
+                          <p className="mt-2 text-xs text-zinc-500">
+                            {row.spins} spin{row.spins === 1 ? "" : "s"}
                           </p>
                         </div>
                       )}
@@ -839,6 +922,8 @@ export default function StreamerHome() {
                         </button>
                       )}
                     </div>
+                  </section>
+                  </Reveal>
                   </li>
                   );
                 })

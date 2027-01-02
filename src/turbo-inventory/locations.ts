@@ -8,7 +8,13 @@ import type {
 
 export const MAIN: StockLocation = "main";
 export const TURBO_TCG: StockLocation = "turbo-tcg";
+export const AUCTIONS: StockLocation = "auctions";
+export const STOCK_LOCATIONS: StockLocation[] = [MAIN, TURBO_TCG, AUCTIONS];
 export const MAIN_BOOSTER_RESERVE = 1500;
+
+export function isStockLocation(value: unknown): value is StockLocation {
+  return value === MAIN || value === TURBO_TCG || value === AUCTIONS;
+}
 
 export const BOOSTER_BARCODE = "299185961606";
 export const CLASSIC_BARCODE = "296107561142";
@@ -16,11 +22,17 @@ export const ESPEON_BARCODE = "297053075776";
 export const PIKACHU_BARCODE = "290372097153";
 
 export function locationLabel(location: StockLocation) {
-  return location === "turbo-tcg" ? "Turbo TCG" : "Main";
+  if (location === "turbo-tcg") return "Turbo TCG";
+  if (location === "auctions") return "Auctions";
+  return "Main";
+}
+
+export function otherLocations(location: StockLocation): StockLocation[] {
+  return STOCK_LOCATIONS.filter((entry) => entry !== location);
 }
 
 export function otherLocation(location: StockLocation): StockLocation {
-  return location === "main" ? "turbo-tcg" : "main";
+  return otherLocations(location)[0] ?? MAIN;
 }
 
 export function breakPullLocation(
@@ -30,19 +42,22 @@ export function breakPullLocation(
 }
 
 export function sellLocations(
-  view: "all" | "main" | "turbo-tcg",
+  view: "all" | "main" | "turbo-tcg" | "auctions",
   locationsReady?: boolean,
 ): StockLocation[] | undefined {
   if (!locationsReady) return undefined;
   if (view === "main") return [MAIN];
   if (view === "turbo-tcg") return [TURBO_TCG];
-  return [TURBO_TCG, MAIN];
+  if (view === "auctions") return [AUCTIONS];
+  return [TURBO_TCG, MAIN, AUCTIONS];
 }
 
 export function addStockLocation(
-  view: "all" | "main" | "turbo-tcg",
+  view: "all" | "main" | "turbo-tcg" | "auctions",
 ): StockLocation {
-  return view === "turbo-tcg" ? TURBO_TCG : MAIN;
+  if (view === "turbo-tcg") return TURBO_TCG;
+  if (view === "auctions") return AUCTIONS;
+  return MAIN;
 }
 
 function newId() {
@@ -64,7 +79,7 @@ export function stampLotLocations(
 ): InventoryDatabase {
   let changed = false;
   const lots = database.lots.map((lot) => {
-    if (lot.location === "main" || lot.location === "turbo-tcg") return lot;
+    if (isStockLocation(lot.location)) return lot;
     changed = true;
     return { ...lot, location: MAIN };
   });
@@ -128,8 +143,8 @@ export function transferStock(
   if (
     qtyWanted <= 0 ||
     input.from === input.to ||
-    (input.from !== MAIN && input.from !== TURBO_TCG) ||
-    (input.to !== MAIN && input.to !== TURBO_TCG)
+    !isStockLocation(input.from) ||
+    !isStockLocation(input.to)
   ) {
     return database;
   }

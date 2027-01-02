@@ -14,8 +14,9 @@ import {
   addStockLocation,
   applyInitialChannelSplit,
   locationLabel,
-  otherLocation,
+  otherLocations,
   sellLocations,
+  STOCK_LOCATIONS,
   transferStock,
 } from "@/turbo-inventory/locations";
 import {
@@ -103,11 +104,26 @@ function todayInputValue() {
   return local.toISOString().slice(0, 10);
 }
 
-type InventoryView = "all" | "main" | "turbo-tcg" | "sold" | "history" | "stock";
+type InventoryView =
+  | "all"
+  | "main"
+  | "turbo-tcg"
+  | "auctions"
+  | "sold"
+  | "history"
+  | "stock";
 
-function stockView(view: InventoryView): "all" | "main" | "turbo-tcg" {
-  if (view === "main" || view === "turbo-tcg") return view;
+function stockView(
+  view: InventoryView,
+): "all" | "main" | "turbo-tcg" | "auctions" {
+  if (view === "main" || view === "turbo-tcg" || view === "auctions") return view;
   return "all";
+}
+
+function countKey(location: StockLocation): "main" | "turbo" | "auctions" {
+  if (location === "turbo-tcg") return "turbo";
+  if (location === "auctions") return "auctions";
+  return "main";
 }
 
 export default function SourcingApp({
@@ -166,7 +182,7 @@ export default function SourcingApp({
         "Firestore has no database yet. In Firebase, open Firestore Database, create one in the United States, publish the rules, and refresh.",
       );
       setLoaded(true);
-    }, 8000);
+    }, 20000);
     void migrateSharedInventory(user.uid).catch(() => {});
     const unsubscribe = watchInventory(
       (remote) => {
@@ -833,7 +849,9 @@ export default function SourcingApp({
                 ? "Main inventory"
                 : place === "turbo-tcg"
                   ? "Turbo TCG inventory"
-                  : "Inventory"}
+                  : place === "auctions"
+                    ? "Auctions inventory"
+                    : "Inventory"}
             </h1>
           </div>
           <div className="flex shrink-0 items-center gap-2">
@@ -853,7 +871,8 @@ export default function SourcingApp({
         {place === "all" && database.locationsReady ? (
           <p className="mt-3 text-sm text-zinc-500">
             Main {unitsOnHand(database.lots, undefined, "main")} · Turbo TCG{" "}
-            {unitsOnHand(database.lots, undefined, "turbo-tcg")}
+            {unitsOnHand(database.lots, undefined, "turbo-tcg")} · Auctions{" "}
+            {unitsOnHand(database.lots, undefined, "auctions")}
           </p>
         ) : null}
 
@@ -922,9 +941,11 @@ export default function SourcingApp({
 
         {productsOnHand.length === 0 ? (
           <p className="mt-16 text-center text-sm text-zinc-500">
-            {database.sales.length > 0
-              ? "Nothing left on hand."
-              : "Nothing sourced yet. Scan the first barcode."}
+            {place === "all"
+              ? database.sales.length > 0
+                ? "Nothing left on hand."
+                : "Nothing sourced yet. Scan the first barcode."
+              : `Nothing on hand in ${locationLabel(place)}.`}
           </p>
         ) : filteredProductsOnHand.length === 0 ? (
           <p className="mt-8 text-center text-sm text-zinc-500">
@@ -950,6 +971,11 @@ export default function SourcingApp({
                           product.barcode,
                           "turbo-tcg",
                         ),
+                        auctions: unitsOnHand(
+                          database.lots,
+                          product.barcode,
+                          "auctions",
+                        ),
                       }
                     : null
                 }
@@ -960,8 +986,7 @@ export default function SourcingApp({
                       : place
                     : null
                 }
-                onMove={(qty, from) => {
-                  const to = otherLocation(from);
+                onMove={(qty, from, to) => {
                   const available = Math.max(
                     0,
                     unitsOnHand(databaseRef.current.lots, product.barcode, from),
@@ -1511,9 +1536,9 @@ function ProductStack({
   onPrint: () => void;
   onUpdateCost: (lotId: string, quantity: number, totalCostCents: number) => void;
   canRemove: (lotId: string) => boolean;
-  locationCounts?: { main: number; turbo: number } | null;
+  locationCounts?: { main: number; turbo: number; auctions: number } | null;
   moveFrom?: StockLocation | null;
-  onMove?: (qty: number, from: StockLocation) => boolean;
+  onMove?: (qty: number, from: StockLocation, to: StockLocation) => boolean;
 }) {
   const [editing, setEditing] = useState(false);
   const [draftName, setDraftName] = useState(name);
@@ -1529,6 +1554,9 @@ function ProductStack({
   const [moving, setMoving] = useState(false);
   const [moveQty, setMoveQty] = useState("1");
   const [moveSource, setMoveSource] = useState<StockLocation>(moveFrom || "main");
+  const [moveDest, setMoveDest] = useState<StockLocation>(
+    otherLocations(moveFrom || "main")[0] || "turbo-tcg",
+  );
   const [moveError, setMoveError] = useState("");
   const removeFormRef = useRef<HTMLDivElement | null>(null);
   const menuRef = useRef<HTMLDivElement | null>(null);
@@ -1709,10 +1737,13 @@ function ProductStack({
                 type="button"
                 onClick={() => {
                   const from =
-                    locationCounts && locationCounts.main <= 0
-                      ? "turbo-tcg"
+                    locationCounts && locationCounts[countKey(moveFrom)] <= 0
+                      ? STOCK_LOCATIONS.find(
+                          (location) => locationCounts[countKey(location)] > 0,
+                        ) || moveFrom
                       : moveFrom;
                   setMoveSource(from);
+                  setMoveDest(otherLocations(from)[0] || "main");
                   setMoving(true);
                   setMoveQty("1");
                   setMoveError("");
@@ -1803,21 +1834,27 @@ function ProductStack({
       </p>
       {locationCounts ? (
         <p className="mt-1 text-xs text-zinc-500">
-          Main {locationCounts.main} · Turbo TCG {locationCounts.turbo}
+          Main {locationCounts.main} · Turbo TCG {locationCounts.turbo} · Auctions{" "}
+          {locationCounts.auctions}
         </p>
       ) : null}
       {moving && onMove ? (
         <div className="mt-3 rounded-xl inv-lot px-3 py-3">
           <p className="text-sm font-medium text-zinc-900">
-            Move to {locationLabel(otherLocation(moveSource))}
+            Move to {locationLabel(moveDest)}
           </p>
           {locationCounts ? (
             <div className="mt-2 flex flex-wrap gap-2">
-              {(["main", "turbo-tcg"] as StockLocation[]).map((location) => (
+              {STOCK_LOCATIONS.map((location) => (
                 <button
                   key={location}
                   type="button"
-                  onClick={() => setMoveSource(location)}
+                  onClick={() => {
+                    setMoveSource(location);
+                    if (location === moveDest) {
+                      setMoveDest(otherLocations(location)[0] || "main");
+                    }
+                  }}
                   className={`rounded-full px-3 py-1.5 text-xs font-medium ${
                     moveSource === location
                       ? "bg-zinc-900 text-white"
@@ -1829,6 +1866,22 @@ function ProductStack({
               ))}
             </div>
           ) : null}
+          <div className="mt-2 flex flex-wrap gap-2">
+            {otherLocations(moveSource).map((location) => (
+              <button
+                key={location}
+                type="button"
+                onClick={() => setMoveDest(location)}
+                className={`rounded-full px-3 py-1.5 text-xs font-medium ${
+                  moveDest === location
+                    ? "bg-zinc-900 text-white"
+                    : "bg-white text-zinc-700 ring-1 ring-zinc-200"
+                }`}
+              >
+                To {locationLabel(location)}
+              </button>
+            ))}
+          </div>
           <label className="mt-3 block text-xs text-zinc-500">
             Quantity
             <input
@@ -1847,9 +1900,7 @@ function ProductStack({
               onClick={() => {
                 const qty = parseQuantity(moveQty);
                 const available = locationCounts
-                  ? moveSource === "main"
-                    ? locationCounts.main
-                    : locationCounts.turbo
+                  ? locationCounts[countKey(moveSource)]
                   : onHand;
                 if (qty == null || qty <= 0) {
                   setMoveError("Enter how many to move.");
@@ -1861,7 +1912,7 @@ function ProductStack({
                   );
                   return;
                 }
-                if (onMove(qty, moveSource)) {
+                if (onMove(qty, moveSource, moveDest)) {
                   setMoving(false);
                   setMoveError("");
                 }

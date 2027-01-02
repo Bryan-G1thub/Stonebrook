@@ -9,8 +9,8 @@ import {
 } from "./client";
 import { loadTikTokTokens, saveTikTokTokens } from "./store";
 import { summarizeAuctionStream } from "@/dash/auctionCalSummary";
-import { parseHostShifts, type HostShift, type StreamHost } from "@/dash/streamHosts";
-import { cleanAuctionTitle } from "./auctionWheels";
+import { hostAt, parseHostShifts, type HostShift, type StreamHost } from "@/dash/streamHosts";
+import { cleanAuctionTitle, splitAuctionWheels } from "./auctionWheels";
 import {
   endShifts,
   listStreamHosts,
@@ -204,15 +204,59 @@ export async function findLiveAuctionStream(): Promise<AuctionStream | null> {
   return streams[0] || null;
 }
 
+export type AuctionPrizeRun = {
+  id: string;
+  streamId: string;
+  wheel: number;
+  title: string;
+  amount: number;
+  prizeCost: number;
+  created: number;
+  hostId: string | null;
+  hostName: string | null;
+};
+
+export function prizesFromAuctionStream(stream: AuctionStream): AuctionPrizeRun[] {
+  const summary = splitAuctionWheels(stream.orders, stream.prizeCosts);
+  return summary.wheels
+    .filter((wheel) => wheel.prize)
+    .map((wheel) => {
+      const prize = wheel.prize!;
+      const host = hostAt(stream.hostShifts, prize.created);
+      return {
+        id: prize.id,
+        streamId: stream.id,
+        wheel: wheel.number,
+        title: cleanAuctionTitle(prize.productName) || "Prize",
+        amount: prize.amount,
+        prizeCost: wheel.prizeCost,
+        created: prize.created,
+        hostId: host?.hostId || null,
+        hostName: host?.name || null,
+      };
+    });
+}
+
+async function listRecentAuctionStreams(limit = 30) {
+  const snap = await streamsCol().orderBy("start", "desc").limit(limit).get();
+  return snap.docs.map((docSnap) =>
+    parseStream(docSnap.id, docSnap.data() as Record<string, unknown>),
+  );
+}
+
 export async function getAuctionStreamerHub() {
-  const [stream, hosts] = await Promise.all([
+  const [stream, hosts, recent] = await Promise.all([
     findLiveAuctionStream(),
     listStreamHosts(),
+    listRecentAuctionStreams(),
   ]);
+  const prizes = recent.flatMap((item) => prizesFromAuctionStream(item));
+  prizes.sort((a, b) => b.created - a.created);
   return {
     live: Boolean(stream),
     stream,
     hosts,
+    prizes,
   };
 }
 

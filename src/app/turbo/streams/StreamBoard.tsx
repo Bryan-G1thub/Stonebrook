@@ -3,7 +3,13 @@
 import Link from "next/link";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useDashAuth } from "@/dash/auth";
-import { formatMargin, money, streamPackCosts, summarizeStream } from "@/dash/streamCalc";
+import {
+  formatMargin,
+  formatPackCostLots,
+  money,
+  streamPackCosts,
+  summarizeStream,
+} from "@/dash/streamCalc";
 import {
   addCost,
   addManualSale,
@@ -555,9 +561,9 @@ export default function StreamBoard({ streamId }: { streamId: string }) {
                   >
                     <span className="min-w-0 flex-1 text-zinc-800">
                       {row.name}
-                      {row.unit != null ? (
-                        <span className="ml-1.5 text-xs whitespace-nowrap tabular-nums text-zinc-400">
-                          @ {money(row.unit)}
+                      {row.lots.length > 0 ? (
+                        <span className="mt-0.5 block text-xs tabular-nums text-zinc-400">
+                          {formatPackCostLots(row.lots)}
                         </span>
                       ) : null}
                     </span>

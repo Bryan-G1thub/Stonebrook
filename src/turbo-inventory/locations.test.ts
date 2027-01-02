@@ -75,4 +75,22 @@ if (unitsOnHand(moved.lots, "111", "turbo-tcg") !== 3) {
   throw new Error("transfer should put 3 in channel");
 }
 
+const toAuctions = transferStock(moved, {
+  barcode: "111",
+  qty: 2,
+  from: "main",
+  to: "auctions",
+  at: "2026-12-30T02:00:00.000Z",
+  note: "test auctions move",
+});
+if (unitsOnHand(toAuctions.lots, "111", "main") !== 5) {
+  throw new Error("auctions transfer should leave 5 in main");
+}
+if (unitsOnHand(toAuctions.lots, "111", "auctions") !== 2) {
+  throw new Error("auctions transfer should put 2 in auctions");
+}
+if (unitsOnHand(toAuctions.lots, "111", "turbo-tcg") !== 3) {
+  throw new Error("auctions transfer must not change turbo tcg");
+}
+
 console.log("locations split ok");

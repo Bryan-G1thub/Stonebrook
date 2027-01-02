@@ -44,6 +44,31 @@ type AuctionStream = {
   lastPollMsg: string;
 };
 
+type AuctionPrizeRun = {
+  id: string;
+  streamId: string;
+  wheel: number;
+  title: string;
+  amount: number;
+  prizeCost: number;
+  created: number;
+  hostId: string | null;
+  hostName: string | null;
+};
+
+function dayKey(ms: number) {
+  const date = new Date(ms);
+  return `${date.getFullYear()}-${date.getMonth()}-${date.getDate()}`;
+}
+
+function dayLabel(ms: number) {
+  return new Date(ms).toLocaleDateString(undefined, {
+    weekday: "long",
+    month: "short",
+    day: "numeric",
+  });
+}
+
 function toDatetimeLocalValue(ms: number) {
   const local = new Date(ms - new Date(ms).getTimezoneOffset() * 60_000);
   return local.toISOString().slice(0, 16);
@@ -250,6 +275,7 @@ export default function AuctionStreamerHome() {
   const [hosts, setHosts] = useState<StreamHost[]>([]);
   const [hostId, setHostId] = useState("");
   const [mineView, setMineView] = useState(true);
+  const [prizes, setPrizes] = useState<AuctionPrizeRun[]>([]);
 
   const refresh = useCallback(async () => {
     if (!key) {
@@ -265,6 +291,7 @@ export default function AuctionStreamerHome() {
         live?: boolean;
         stream?: AuctionStream | null;
         hosts?: StreamHost[];
+        prizes?: AuctionPrizeRun[];
         error?: string;
       };
       if (!res.ok) {
@@ -276,6 +303,7 @@ export default function AuctionStreamerHome() {
       setLive(Boolean(data.live));
       setStream(data.stream || null);
       setHosts(data.hosts || []);
+      setPrizes(data.prizes || []);
       const currentId = currentHostShift(data.stream?.hostShifts || [])?.hostId;
       if (currentId && !hostId) setHostId(currentId);
       if (data.stream?.start) {
@@ -315,6 +343,28 @@ export default function AuctionStreamerHome() {
     live === true
       ? summary.wheels.find((wheel) => wheel.open)?.id || null
       : null;
+  const visiblePrizes = useMemo(() => {
+    if (mineView && currentHost?.hostId) {
+      return prizes.filter(
+        (prize) => !prize.hostId || prize.hostId === currentHost.hostId,
+      );
+    }
+    return prizes;
+  }, [prizes, mineView, currentHost?.hostId]);
+  const prizeDays = useMemo(() => {
+    const groups = new Map<string, AuctionPrizeRun[]>();
+    for (const prize of visiblePrizes) {
+      const key = dayKey(prize.created);
+      const list = groups.get(key) || [];
+      list.push(prize);
+      groups.set(key, list);
+    }
+    return [...groups.entries()].map(([key, rows]) => ({
+      key,
+      label: dayLabel(rows[0]?.created || Date.now()),
+      rows,
+    }));
+  }, [visiblePrizes]);
 
   const savePrizeCost = async (roundId: string) => {
     const raw = (prizeDrafts[roundId] ?? "").trim();
@@ -480,7 +530,8 @@ export default function AuctionStreamerHome() {
 
         {stream && (
           <div className="mt-6 md:grid md:grid-cols-[minmax(18rem,22rem)_minmax(0,1fr)] md:items-start md:gap-6">
-            <Reveal className="md:sticky md:top-4">
+            <div className="hub-side">
+            <Reveal>
               <section className="hub-live rounded-3xl p-5 sm:p-6">
                 <p className="inline-flex items-center gap-2 text-xs font-semibold tracking-[0.16em] text-white/70 uppercase">
                   <span className="size-1.5 animate-pulse rounded-full bg-emerald-400" />
@@ -697,6 +748,7 @@ export default function AuctionStreamerHome() {
                 </button>
               </section>
             </Reveal>
+            </div>
 
             <div className="mt-5 space-y-4 lg:mt-0">
               {wheelsNewestFirst.length === 0 ? (
@@ -756,6 +808,61 @@ export default function AuctionStreamerHome() {
             </div>
           </div>
         )}
+
+        {!error && live !== null ? (
+          <section className="mt-8">
+            <h2 className="text-sm font-medium text-zinc-500">Prizes ran</h2>
+            <p className="mt-1 text-xs text-zinc-400">
+              Grouped by day
+              {mineView && currentHost ? ` · ${currentHost.name}` : ""}.
+            </p>
+            {prizeDays.length === 0 ? (
+              <p className="hub-card mt-3 rounded-3xl p-5 text-sm text-zinc-500">
+                No prizes ran yet.
+              </p>
+            ) : null}
+            {prizeDays.length > 0 ? (
+              <div className="mt-3 space-y-4">
+                {prizeDays.map((day) => (
+                  <section key={day.key} className="hub-card rounded-3xl p-5">
+                    <div className="flex items-end justify-between gap-3">
+                      <h3 className="text-lg font-semibold tracking-tight">
+                        {day.label}
+                      </h3>
+                      <p className="text-sm text-zinc-500">
+                        {day.rows.length} prize{day.rows.length === 1 ? "" : "s"}
+                      </p>
+                    </div>
+                    <ul className="mt-3 space-y-2">
+                      {day.rows.map((prize) => (
+                        <li
+                          key={prize.id}
+                          className="flex items-start justify-between gap-3 rounded-2xl bg-zinc-50 px-3 py-2 text-sm"
+                        >
+                          <div className="min-w-0">
+                            <p className="font-medium break-words">{prize.title}</p>
+                            <p className="mt-0.5 text-zinc-500">
+                              Wheel {prize.wheel}
+                              {" · "}
+                              {formatClock(prize.created)}
+                              {prize.hostName ? ` · ${prize.hostName}` : ""}
+                              {prize.prizeCost
+                                ? ` · cost ${money(prize.prizeCost)}`
+                                : ""}
+                            </p>
+                          </div>
+                          <p className="turbo-num shrink-0 text-base">
+                            {money(prize.amount)}
+                          </p>
+                        </li>
+                      ))}
+                    </ul>
+                  </section>
+                ))}
+              </div>
+            ) : null}
+          </section>
+        ) : null}
       </div>
     </main>
   );

@@ -10,11 +10,16 @@ import type {
   StreamTotals,
 } from "./streamTypes";
 
+export type PackCostLot = {
+  qty: number;
+  unit: number;
+};
+
 export type PackCostRow = {
   name: string;
   qty: number;
   cost: number;
-  unit: number | null;
+  lots: PackCostLot[];
 };
 
 export function r2(n: number) {
@@ -48,18 +53,55 @@ function lineQty(line: CostLine) {
   return 0;
 }
 
+function unitsFromLine(line: CostLine, packPrices?: Record<string, number>) {
+  const qty = lineQty(line);
+  if (qty <= 0) return [];
+  if (line.fifoUnitCosts && line.fifoUnitCosts.length === qty) {
+    return line.fifoUnitCosts.map((cents) => Math.max(0, Math.round(cents)));
+  }
+  const totalCents = Math.round(costLineTotal(line, packPrices) * 100);
+  const base = Math.floor(totalCents / qty);
+  let remainder = totalCents - base * qty;
+  return Array.from({ length: qty }, () => {
+    const extra = remainder > 0 ? 1 : 0;
+    if (remainder > 0) remainder -= 1;
+    return base + extra;
+  });
+}
+
+function groupUnitCosts(unitCents: number[]): PackCostLot[] {
+  const lots: PackCostLot[] = [];
+  for (const cents of unitCents) {
+    const unit = r2(cents / 100);
+    const last = lots[lots.length - 1];
+    if (last && last.unit === unit) {
+      last.qty += 1;
+      continue;
+    }
+    lots.push({ qty: 1, unit });
+  }
+  return lots;
+}
+
+export function formatPackCostLots(lots: PackCostLot[]) {
+  return lots
+    .map((lot) => `${lot.qty} @ ${money(lot.unit)}`)
+    .join(" · ");
+}
+
 /** Stream-wide packs / promos / other costs that actually ran. */
 export function streamPackCosts(stream: BreakStream): PackCostRow[] {
-  const map = new Map<string, { qty: number; cost: number }>();
+  const map = new Map<string, { qty: number; cost: number; units: number[] }>();
   for (const round of stream.rounds) {
     for (const line of round.costs || []) {
       const cost = costLineTotal(line, stream.packPrices);
       const qty = lineQty(line);
       if (cost <= 0 && qty <= 0) continue;
       const name = line.name.trim() || "Cost";
-      const prev = map.get(name) || { qty: 0, cost: 0 };
+      const prev = map.get(name) || { qty: 0, cost: 0, units: [] };
       prev.qty += qty;
       prev.cost += cost;
+      prev.units.push(...unitsFromLine(line, stream.packPrices));
       map.set(name, prev);
     }
   }
@@ -68,7 +110,7 @@ export function streamPackCosts(stream: BreakStream): PackCostRow[] {
       name,
       qty: row.qty,
       cost: r2(row.cost),
-      unit: row.qty > 0 ? r2(row.cost / row.qty) : null,
+      lots: groupUnitCosts(row.units),
     }))
     .sort(
       (a, b) =>

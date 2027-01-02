@@ -37,8 +37,7 @@ export async function GET(req: NextRequest) {
     if (live) {
       if (!live.lastPollAt || Date.now() - live.lastPollAt > 8_000) {
         try {
-          const polled = await pollLiveAuctionStream();
-          return NextResponse.json(polled);
+          await pollLiveAuctionStream();
         } catch (error) {
           console.error("[streamer-auctions/live] poll", error);
         }

@@ -62,7 +62,7 @@ export default function MoveHistory({
         <InventoryNav current="history" />
 
         <p className="mt-4 text-sm text-zinc-500">
-          Moves between Main and Turbo TCG. Newest first.
+          Moves between Main, Turbo TCG, and Auctions. Newest first.
         </p>
 
         {(database.moves || []).length > 0 ? (

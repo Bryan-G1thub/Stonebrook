@@ -131,7 +131,7 @@ export function assembleInventoryFromDocs(
   }
   return assembleInventory({
     stock,
-    salesChunks,
+    salesChunks: count > 0 ? salesChunks : undefined,
     images: docs[IMAGES_DOC_ID],
   });
 }

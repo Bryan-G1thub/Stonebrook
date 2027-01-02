@@ -57,6 +57,20 @@ if (assembled.products[0]?.imageUrl !== "data:image/jpeg;base64,abc") {
   throw new Error("local image was not restored");
 }
 
+const legacyWatch = assembleInventory({
+  stock: {
+    products: assembled.products,
+    lots: [],
+    sales: [sale("legacy")],
+    channels: [],
+    shortages: [],
+    moves: [],
+  },
+});
+if (legacyWatch.sales[0]?.id !== "legacy") {
+  throw new Error("legacy stock sales should load when no sales chunks exist");
+}
+
 const payload = stockDocumentPayload(assembled, 1);
 if ("sales" in payload) throw new Error("stock payload should omit sales");
 if (payload.products[0]?.imageUrl) {

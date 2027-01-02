@@ -222,6 +222,11 @@ function parseRound(raw: Record<string, unknown>): Round | null {
         item.fifoCostCents == null
           ? undefined
           : Math.max(0, Math.round(Number(item.fifoCostCents) || 0));
+      const fifoUnitCosts = Array.isArray(item.fifoUnitCosts)
+        ? item.fifoUnitCosts
+            .map((value) => Math.max(0, Math.round(Number(value) || 0)))
+            .filter((value) => Number.isFinite(value))
+        : undefined;
       costs.push({
         id: item.id,
         name: item.name,
@@ -236,6 +241,8 @@ function parseRound(raw: Record<string, unknown>): Round | null {
         barcode: typeof item.barcode === "string" ? item.barcode : undefined,
         fifo,
         fifoCostCents,
+        fifoUnitCosts:
+          fifoUnitCosts && fifoUnitCosts.length > 0 ? fifoUnitCosts : undefined,
       });
     }
   }
@@ -398,6 +405,7 @@ export function copyCostLines(list?: CostLine[]) {
           barcode: line.barcode,
           fifo: Boolean(line.barcode),
           fifoCostCents: 0,
+          fifoUnitCosts: [],
         };
       }
       return {
