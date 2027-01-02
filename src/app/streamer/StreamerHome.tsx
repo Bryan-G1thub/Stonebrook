@@ -2,7 +2,9 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
+import { DayViewToggle, HostPicker } from "@/dash/HostPicker";
 import { money } from "@/dash/streamCalc";
+import { currentHostShift, type HostShift, type StreamHost } from "@/dash/streamHosts";
 import { formatStreamTitle, formatUptime } from "@/dash/streamLabel";
 import { ThemeToggle } from "@/dash/theme";
 
@@ -37,6 +39,10 @@ type StreamView = {
   ripped: RippedRow[];
   spinsPerBreak: number;
   breaks: BreakRow[];
+  hostShifts?: HostShift[];
+  currentHostId?: string | null;
+  currentHostName?: string | null;
+  viewHostId?: string | null;
 };
 
 type WeekStats = {
@@ -107,6 +113,9 @@ export default function StreamerHome() {
   const [packBusy, setPackBusy] = useState<string | null>(null);
   const [startedAtDraft, setStartedAtDraft] = useState("");
   const [streamBusy, setStreamBusy] = useState(false);
+  const [hosts, setHosts] = useState<StreamHost[]>([]);
+  const [hostId, setHostId] = useState("");
+  const [mineView, setMineView] = useState(true);
   const upcomingRef = useRef<BreakRow | null>(null);
 
   const refresh = useCallback(async () => {
@@ -116,12 +125,20 @@ export default function StreamerHome() {
       return;
     }
     try {
+      const filterHost =
+        mineView && (stream?.currentHostId || hostId)
+          ? stream?.currentHostId || hostId
+          : "";
+      const hostQuery = filterHost
+        ? `&host=${encodeURIComponent(filterHost)}`
+        : "";
       const res = await fetch(
-        `/api/streamer/live?key=${encodeURIComponent(key)}`,
+        `/api/streamer/live?key=${encodeURIComponent(key)}${hostQuery}`,
       );
       const data = (await res.json()) as {
         live?: boolean;
         stream?: StreamView | null;
+        hosts?: StreamHost[];
         week?: WeekStats;
         past?: StreamView[];
         error?: string;
@@ -134,8 +151,14 @@ export default function StreamerHome() {
       setError(null);
       setLive(Boolean(data.live));
       setStream(data.stream || null);
+      setHosts(data.hosts || []);
       setWeek(data.week || null);
       setPast(data.past || []);
+      const currentId =
+        data.stream?.currentHostId ||
+        currentHostShift(data.stream?.hostShifts || [])?.hostId ||
+        "";
+      if (currentId && !hostId) setHostId(currentId);
       setDrafts((prev) => {
         const next = { ...prev };
         for (const pastStream of data.past || []) {
@@ -185,13 +208,58 @@ export default function StreamerHome() {
       setError("Couldn't reach the server.");
       setLive(false);
     }
-  }, [key]);
+  }, [key, hostId, mineView, stream?.currentHostId]);
 
   useEffect(() => {
     void refresh();
     const id = window.setInterval(() => void refresh(), 10_000);
     return () => window.clearInterval(id);
   }, [refresh]);
+
+  const addHost = async (name: string) => {
+    const res = await fetch("/api/streamer/hosts", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ key, name }),
+    });
+    const data = (await res.json()) as {
+      host?: StreamHost;
+      hosts?: StreamHost[];
+      error?: string;
+    };
+    if (!res.ok || !data.host) {
+      throw new Error(data.error || "Couldn't add that streamer.");
+    }
+    setHosts(data.hosts || []);
+    setHostId(data.host.id);
+  };
+
+  const swapHost = async () => {
+    if (!hostId) {
+      setError("Pick a streamer.");
+      return;
+    }
+    setStreamBusy(true);
+    setError(null);
+    try {
+      const res = await fetch("/api/streamer/swap", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ key, hostId }),
+      });
+      const data = (await res.json()) as { error?: string };
+      if (!res.ok) {
+        setError(data.error || "Couldn't swap streamers.");
+        return;
+      }
+      setMineView(true);
+      await refresh();
+    } catch {
+      setError("Couldn't swap streamers.");
+    } finally {
+      setStreamBusy(false);
+    }
+  };
 
   useEffect(() => {
     if (!key) return;
@@ -360,7 +428,7 @@ export default function StreamerHome() {
 
   return (
     <main className="hub-page min-h-dvh">
-      <div className="mx-auto w-full max-w-lg px-4 pt-[max(1.25rem,env(safe-area-inset-top))] pb-[max(2rem,env(safe-area-inset-bottom))] md:max-w-6xl md:px-8">
+      <div className="mx-auto w-full max-w-lg px-4 pt-[max(1.25rem,env(safe-area-inset-top))] pb-[max(2rem,env(safe-area-inset-bottom))] md:max-w-7xl md:px-8">
         <div className="flex items-start justify-between gap-3">
           <div>
             <p className="text-xs font-medium tracking-[0.16em] text-zinc-500 uppercase">
@@ -382,32 +450,8 @@ export default function StreamerHome() {
           </p>
         )}
 
-        <div className="mt-6 lg:grid lg:grid-cols-[minmax(18rem,24rem)_minmax(0,1fr)] lg:items-start lg:gap-6">
-        <div>
-        {week && (
-          <section className="hub-card rounded-3xl p-5">
-            <p className="text-xs tracking-wide text-zinc-500 uppercase">
-              This week
-            </p>
-            <p className="mt-2 text-sm text-zinc-400">
-              {week.streams} stream{week.streams === 1 ? "" : "s"}
-              {" · "}
-              {week.breaks} break{week.breaks === 1 ? "" : "s"}
-              {" · "}
-              {week.spins} spin{week.spins === 1 ? "" : "s"}
-              {" · "}
-              {week.packsRipped || 0} ripped
-            </p>
-            <p className="mt-4 text-xs tracking-wide text-zinc-500 uppercase">
-              Ripped this week
-            </p>
-            <RippedList
-              rows={week.ripped || []}
-              empty="No pack counts saved this week."
-            />
-          </section>
-        )}
-
+        <div className="mt-6 md:grid md:grid-cols-[minmax(18rem,22rem)_minmax(0,1fr)] md:items-start md:gap-6">
+        <div className="md:sticky md:top-4">
         {live === false && !error && (
           <section className="hub-card mt-5 rounded-3xl p-5">
             <p className="text-xs font-medium tracking-[0.16em] text-zinc-500 uppercase">
@@ -420,6 +464,26 @@ export default function StreamerHome() {
               Start when you go live. If TikTok already started, set that time
               and past orders get pulled in.
             </p>
+            <p className="mt-4 text-sm text-zinc-500">Host</p>
+            <div className="mt-1">
+              <HostPicker
+                hosts={hosts}
+                value={hostId}
+                disabled={streamBusy || !key}
+                onChange={setHostId}
+                onAdd={async (name) => {
+                  try {
+                    await addHost(name);
+                  } catch (caught) {
+                    setError(
+                      caught instanceof Error
+                        ? caught.message
+                        : "Couldn't add that streamer.",
+                    );
+                  }
+                }}
+              />
+            </div>
             <label
               className="mt-4 block text-sm text-zinc-500"
               htmlFor="streamer-started"
@@ -435,9 +499,13 @@ export default function StreamerHome() {
             />
             <button
               type="button"
-              disabled={streamBusy || !key}
+              disabled={streamBusy || !key || !hostId}
               onClick={() => {
                 void (async () => {
+                  if (!hostId) {
+                    setError("Pick a streamer.");
+                    return;
+                  }
                   setStreamBusy(true);
                   setError(null);
                   try {
@@ -453,7 +521,7 @@ export default function StreamerHome() {
                     const res = await fetch("/api/streamer/start", {
                       method: "POST",
                       headers: { "Content-Type": "application/json" },
-                      body: JSON.stringify({ key, startedAt }),
+                      body: JSON.stringify({ key, startedAt, hostId }),
                     });
                     const data = (await res.json()) as { error?: string };
                     if (!res.ok) {
@@ -481,7 +549,7 @@ export default function StreamerHome() {
         )}
 
         {stream && (
-            <section className="hub-live mt-6 rounded-3xl p-5">
+            <section className="hub-live rounded-3xl p-5">
               <p className="inline-flex items-center gap-2 text-xs font-semibold tracking-[0.16em] text-white/70 uppercase">
                 <span className="size-1.5 animate-pulse rounded-full bg-emerald-400" />
                 Live
@@ -491,7 +559,50 @@ export default function StreamerHome() {
               </h2>
               <p className="mt-1 text-sm text-white/55">
                 Live · {formatUptime(stream.start)}
+                {stream.currentHostName ? ` · ${stream.currentHostName}` : ""}
               </p>
+              <p className="mt-4 text-sm text-white/55">Host</p>
+              <div className="mt-1">
+                <HostPicker
+                  hosts={hosts}
+                  value={hostId}
+                  tone="dark"
+                  disabled={streamBusy || !key}
+                  onChange={setHostId}
+                  onAdd={async (name) => {
+                    try {
+                      await addHost(name);
+                    } catch (caught) {
+                      setError(
+                        caught instanceof Error
+                          ? caught.message
+                          : "Couldn't add that streamer.",
+                      );
+                    }
+                  }}
+                />
+              </div>
+              <button
+                type="button"
+                disabled={streamBusy || !key || !hostId}
+                onClick={() => void swapHost()}
+                className="mt-3 w-full rounded-2xl bg-white/15 py-3 text-sm font-medium text-white disabled:opacity-50"
+              >
+                {stream.currentHostId
+                  ? "Swap streamers"
+                  : "Set streamer"}
+              </button>
+              {stream.currentHostId ? (
+                <DayViewToggle
+                  mine={mineView}
+                  hostName={
+                    hosts.find((host) => host.id === hostId)?.name ||
+                    stream.currentHostName
+                  }
+                  tone="dark"
+                  onChange={setMineView}
+                />
+              ) : null}
               <button
                 type="button"
                 disabled={streamBusy || !key}
@@ -735,6 +846,30 @@ export default function StreamerHome() {
             </ul>
         )}
         </div>
+
+        {week && (
+          <section className="hub-card mt-8 rounded-3xl p-5">
+            <p className="text-xs tracking-wide text-zinc-500 uppercase">
+              This week
+            </p>
+            <p className="mt-2 text-sm text-zinc-400">
+              {week.streams} stream{week.streams === 1 ? "" : "s"}
+              {" · "}
+              {week.breaks} break{week.breaks === 1 ? "" : "s"}
+              {" · "}
+              {week.spins} spin{week.spins === 1 ? "" : "s"}
+              {" · "}
+              {week.packsRipped || 0} ripped
+            </p>
+            <p className="mt-4 text-xs tracking-wide text-zinc-500 uppercase">
+              Ripped this week
+            </p>
+            <RippedList
+              rows={week.ripped || []}
+              empty="No pack counts saved this week."
+            />
+          </section>
+        )}
 
         {!error && (live !== null || past.length > 0) && (
           <section className="mt-8">

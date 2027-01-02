@@ -94,6 +94,7 @@ export type BreakStream = {
   /** Ended by the idle timer. */
   autoEnded?: boolean;
   nextBreak?: NextBreakDraft | null;
+  hostShifts?: import("./streamHosts").HostShift[];
 };
 
 export type RoundSummary = Round & {

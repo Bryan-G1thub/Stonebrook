@@ -29,6 +29,8 @@ import { SPINS_PER_BREAK } from "@/dash/orderKind";
 import { STREAM_IDLE_MINUTES } from "@/dash/streamIdle";
 import { formatClock, formatStreamTitle, formatUptime } from "@/dash/streamLabel";
 import { ThemeToggle } from "@/dash/theme";
+import { HostFilter } from "@/dash/HostPicker";
+import { streamForHost, uniqueShiftHosts } from "@/dash/streamHosts";
 import { type BreakStream } from "@/dash/streamTypes";
 
 function toDatetimeLocalValue(ms: number) {
@@ -54,6 +56,7 @@ export default function StreamBoard({ streamId }: { streamId: string }) {
   const [packSaving, setPackSaving] = useState(false);
   const breakDetailRef = useRef<HTMLElement | null>(null);
   const [now, setNow] = useState(() => Date.now());
+  const [hostFilter, setHostFilter] = useState("");
 
   useEffect(() => {
     if (!stream || stream.status !== "live") return;
@@ -111,9 +114,17 @@ export default function StreamBoard({ streamId }: { streamId: string }) {
     };
   }, [user, stream?.status, stream?.id]);
 
-  const summary = useMemo(
-    () => (stream ? summarizeStream(stream) : null),
+  const hostChoices = useMemo(
+    () => uniqueShiftHosts(stream?.hostShifts || []),
     [stream],
+  );
+  const viewedStream = useMemo(
+    () => (stream ? streamForHost(stream, hostFilter || null) : null),
+    [stream, hostFilter],
+  );
+  const summary = useMemo(
+    () => (viewedStream ? summarizeStream(viewedStream) : null),
+    [viewedStream],
   );
 
   const boardRounds = useMemo(() => {
@@ -128,8 +139,8 @@ export default function StreamBoard({ streamId }: { streamId: string }) {
   const activeRound =
     boardRounds.find((round) => round.id === viewRoundId) || lastRound;
   const packCostRows = useMemo(
-    () => (stream ? streamPackCosts(stream) : []),
-    [stream],
+    () => (viewedStream ? streamPackCosts(viewedStream) : []),
+    [viewedStream],
   );
 
   const selectRound = (roundId: string | null) => {
@@ -286,6 +297,11 @@ export default function StreamBoard({ streamId }: { streamId: string }) {
                   ? `Auto-ended after ${STREAM_IDLE_MINUTES} min idle`
                   : "Ended"}
             </p>
+            <HostFilter
+              hosts={hostChoices}
+              value={hostFilter}
+              onChange={setHostFilter}
+            />
           </div>
           <div className="flex shrink-0 flex-wrap items-center justify-end gap-1 sm:gap-2">
             {live ? (

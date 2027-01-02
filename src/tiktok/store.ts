@@ -224,11 +224,19 @@ export async function findLiveStream(): Promise<BreakStream | null> {
 
 export async function adminEndStream(streamId: string) {
   const end = Date.now();
+  const snap = await streamsCol().doc(streamId).get();
+  const { parseHostShifts } = await import("@/dash/streamHosts");
+  const { endShifts } = await import("./streamHostsAdmin");
+  const hostShifts = endShifts(
+    parseHostShifts(snap.data()?.hostsJson),
+    end,
+  );
   await streamsCol().doc(streamId).set(
     {
       end,
       status: "ended",
       nextBreak: null,
+      hostsJson: JSON.stringify(hostShifts),
       updatedAt: FieldValue.serverTimestamp(),
     },
     { merge: true },
@@ -241,7 +249,33 @@ export async function adminEndStream(streamId: string) {
   return end;
 }
 
-export async function adminStartStream(startedAt?: number | null) {
+export async function swapMainHost(host: { id: string; name: string }) {
+  const live = await findLiveStream();
+  if (!live) throw new Error("No live stream");
+  const { swapShifts } = await import("./streamHostsAdmin");
+  const hostShifts = swapShifts(
+    live.hostShifts || [],
+    host,
+    Date.now(),
+    live.start,
+  );
+  await streamsCol().doc(live.id).set(
+    {
+      hostsJson: JSON.stringify(hostShifts),
+      updatedAt: FieldValue.serverTimestamp(),
+    },
+    { merge: true },
+  );
+  return hostShifts;
+}
+
+export async function adminStartStream(
+  startedAt?: number | null,
+  host?: { id: string; name: string } | null,
+) {
+  if (!host?.id || !host.name) {
+    throw new Error("Pick a streamer.");
+  }
   const live = await findLiveStream();
   if (live) await adminEndStream(live.id);
 
@@ -296,6 +330,9 @@ export async function adminStartStream(startedAt?: number | null) {
     ordersJson: packedOrdersJson(stream.orders),
     roundsJson: packedRoundsJson(stream.rounds),
     manual: stream.manual,
+    hostsJson: JSON.stringify([
+      { hostId: host.id, name: host.name, start: stream.start, end: null },
+    ]),
     createdAt: FieldValue.serverTimestamp(),
     updatedAt: FieldValue.serverTimestamp(),
   });

@@ -14,7 +14,11 @@ export async function POST(req: NextRequest) {
         { status: 503 },
       );
     }
-    const body = (await req.json()) as { key?: string; startedAt?: number };
+    const body = (await req.json()) as {
+      key?: string;
+      startedAt?: number;
+      hostId?: string;
+    };
     const key = body.key || req.headers.get("x-streamer-key");
     if (!streamerKeyOk(key)) {
       return NextResponse.json({ error: "unauthorized" }, { status: 401 });
@@ -26,8 +30,10 @@ export async function POST(req: NextRequest) {
         { status: 503 },
       );
     }
+    const { requireStreamHost } = await import("@/tiktok/streamHostsAdmin");
+    const host = await requireStreamHost(body.hostId);
     const { adminStartStream } = await import("@/tiktok/store");
-    const stream = await adminStartStream(body.startedAt);
+    const stream = await adminStartStream(body.startedAt, host);
     try {
       const { runTikTokPoll } = await import("@/tiktok/poll");
       await runTikTokPoll();

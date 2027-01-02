@@ -30,6 +30,8 @@ import {
 } from "@/turbo-inventory/stockAdmin";
 import { adminConfigured, adminDb } from "./admin";
 import { applyBreakPacks } from "./breakPacks";
+import { currentHostShift, streamForHost } from "@/dash/streamHosts";
+import { listStreamHosts } from "./streamHostsAdmin";
 import { findLiveStream, getStreamById, listRecentStreams } from "./store";
 
 export function streamerKeyOk(key: string | null | undefined) {
@@ -117,8 +119,9 @@ function mergeRipped(
 }
 
 /** Public streamer hub payload — sales + pack counts only. */
-export function toStreamerView(stream: BreakStream) {
-  const summary = summarizeStream(stream);
+export function toStreamerView(stream: BreakStream, hostId?: string | null) {
+  const source = hostId ? streamForHost(stream, hostId) : stream;
+  const summary = summarizeStream(source);
   const breaks = summary.rounds
     .slice()
     .sort((a, b) => (b.breakNumber || 0) - (a.breakNumber || 0))
@@ -148,10 +151,14 @@ export function toStreamerView(stream: BreakStream) {
   const numbered = summary.rounds.filter((round) => round.breakNumber != null);
   const running = numbered.length > 0 ? numbered : summary.rounds;
   const latest = highestBreak(running);
+  const viewingCurrent =
+    !hostId || currentHostShift(stream.hostShifts || [])?.hostId === hostId;
   const liveBreakId =
-    stream.status === "live" && latest ? latest.id : null;
+    stream.status === "live" && viewingCurrent && latest ? latest.id : null;
   const breakCount = breaks.filter((round) => round.breakNumber != null).length;
-  const next = upcomingBreak(stream, summary.rounds);
+  const next = viewingCurrent
+    ? upcomingBreak(stream, summarizeStream(stream).rounds)
+    : null;
   if (next) {
     breaks.push({
       id: nextBreakId(next.breakNumber),
@@ -194,6 +201,10 @@ export function toStreamerView(stream: BreakStream) {
     ripped,
     spinsPerBreak: SPINS_PER_BREAK,
     breaks,
+    hostShifts: stream.hostShifts || [],
+    currentHostId: currentHostShift(stream.hostShifts || [])?.hostId || null,
+    currentHostName: currentHostShift(stream.hostShifts || [])?.name || null,
+    viewHostId: hostId || null,
   };
 }
 
@@ -204,13 +215,14 @@ export async function getLiveStreamerView() {
   return toStreamerView(stream);
 }
 
-export async function getStreamerHub() {
+export async function getStreamerHub(hostId?: string | null) {
   if (!adminConfigured()) throw new Error("Firebase Admin not configured");
   const now = Date.now();
   const weekStart = startOfNyWeek(now);
-  const [live, recent] = await Promise.all([
+  const [live, recent, hosts] = await Promise.all([
     findLiveStream(),
     listRecentStreams(40),
+    listStreamHosts(),
   ]);
   const weekStreams = recent.filter((stream) =>
     streamStartsInWeek(stream, weekStart, now),
@@ -237,7 +249,8 @@ export async function getStreamerHub() {
 
   return {
     live: Boolean(live),
-    stream: live ? toStreamerView(live) : null,
+    stream: live ? toStreamerView(live, hostId) : null,
+    hosts,
     week: {
       start: weekStart,
       sales: Math.round(sales * 100) / 100,

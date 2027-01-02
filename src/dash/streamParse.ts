@@ -1,3 +1,4 @@
+import { parseHostShifts } from "./streamHosts";
 import { streamOrdersFromData, streamRoundsFromData } from "./streamPack";
 import {
   PRESET_COSTS,
@@ -358,6 +359,7 @@ export function parseStream(
     idleFrom: data.idleFrom == null ? null : asMillis(data.idleFrom),
     autoEnded: !!data.autoEnded,
     nextBreak: parseNextBreak(data.nextBreak),
+    hostShifts: parseHostShifts(data.hostsJson),
   };
 }
 

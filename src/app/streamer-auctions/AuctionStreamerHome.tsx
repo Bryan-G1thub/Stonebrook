@@ -2,7 +2,14 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
+import { DayViewToggle, HostPicker } from "@/dash/HostPicker";
 import { formatMargin, money } from "@/dash/streamCalc";
+import {
+  currentHostShift,
+  timeBelongsToHost,
+  type HostShift,
+  type StreamHost,
+} from "@/dash/streamHosts";
 import { formatClock, formatStreamTitle, formatUptime } from "@/dash/streamLabel";
 import { ThemeToggle } from "@/dash/theme";
 import {
@@ -10,6 +17,7 @@ import {
   GEM_PACK_COST,
   cleanAuctionTitle,
   splitAuctionWheels,
+  splitAuctionWheelsForHost,
   type AuctionWheel,
 } from "@/tiktok/auctionWheels";
 
@@ -30,6 +38,7 @@ type AuctionStream = {
   status: string;
   orders: AuctionOrder[];
   prizeCosts?: Record<string, number>;
+  hostShifts?: HostShift[];
   lastPollAt: number | null;
   lastPollOk: boolean | null;
   lastPollMsg: string;
@@ -238,6 +247,9 @@ export default function AuctionStreamerHome() {
   const [streamBusy, setStreamBusy] = useState(false);
   const [prizeDrafts, setPrizeDrafts] = useState<Record<string, string>>({});
   const [prizeBusy, setPrizeBusy] = useState<string | null>(null);
+  const [hosts, setHosts] = useState<StreamHost[]>([]);
+  const [hostId, setHostId] = useState("");
+  const [mineView, setMineView] = useState(true);
 
   const refresh = useCallback(async () => {
     if (!key) {
@@ -252,6 +264,7 @@ export default function AuctionStreamerHome() {
       const data = (await res.json()) as {
         live?: boolean;
         stream?: AuctionStream | null;
+        hosts?: StreamHost[];
         error?: string;
       };
       if (!res.ok) {
@@ -262,6 +275,9 @@ export default function AuctionStreamerHome() {
       setError(null);
       setLive(Boolean(data.live));
       setStream(data.stream || null);
+      setHosts(data.hosts || []);
+      const currentId = currentHostShift(data.stream?.hostShifts || [])?.hostId;
+      if (currentId && !hostId) setHostId(currentId);
       if (data.stream?.start) {
         setEditStartDraft(toDatetimeLocalValue(data.stream.start));
       }
@@ -269,7 +285,7 @@ export default function AuctionStreamerHome() {
       setError("Couldn't reach the server.");
       setLive(false);
     }
-  }, [key]);
+  }, [key, hostId]);
 
   useEffect(() => {
     void refresh();
@@ -283,10 +299,17 @@ export default function AuctionStreamerHome() {
     return () => window.clearInterval(id);
   }, [key, live, refresh]);
 
-  const summary = useMemo(
-    () => splitAuctionWheels(stream?.orders || [], stream?.prizeCosts || {}),
-    [stream],
-  );
+  const currentHost = currentHostShift(stream?.hostShifts || []);
+  const summary = useMemo(() => {
+    const orders = stream?.orders || [];
+    const prizeCosts = stream?.prizeCosts || {};
+    if (mineView && currentHost?.hostId) {
+      return splitAuctionWheelsForHost(orders, prizeCosts, (created) =>
+        timeBelongsToHost(stream?.hostShifts || [], currentHost.hostId, created),
+      );
+    }
+    return splitAuctionWheels(orders, prizeCosts);
+  }, [stream, mineView, currentHost?.hostId]);
   const wheelsNewestFirst = [...summary.wheels].reverse();
   const liveWheelId =
     live === true
@@ -330,7 +353,7 @@ export default function AuctionStreamerHome() {
 
   return (
     <main className="hub-page min-h-dvh">
-      <div className="mx-auto w-full max-w-lg px-4 pt-[max(1.25rem,env(safe-area-inset-top))] pb-[max(2rem,env(safe-area-inset-bottom))] md:max-w-6xl md:px-8">
+      <div className="mx-auto w-full max-w-lg px-4 pt-[max(1.25rem,env(safe-area-inset-top))] pb-[max(2rem,env(safe-area-inset-bottom))] md:max-w-7xl md:px-8">
         <div className="flex items-start justify-between gap-3">
           <div>
             <p className="text-xs font-medium tracking-[0.16em] text-zinc-500 uppercase">
@@ -353,7 +376,7 @@ export default function AuctionStreamerHome() {
         )}
 
         {live === false && !error && (
-          <section className="hub-card mt-6 max-w-xl rounded-3xl p-5">
+          <section className="hub-card mt-6 max-w-xl rounded-3xl p-5 md:max-w-md">
             <p className="text-xs font-medium tracking-[0.16em] text-zinc-500 uppercase">
               New
             </p>
@@ -364,6 +387,33 @@ export default function AuctionStreamerHome() {
               Start when you go live. If TikTok already started, set that time
               and past orders get pulled in.
             </p>
+            <p className="mt-4 text-sm text-zinc-500">Host</p>
+            <div className="mt-1">
+              <HostPicker
+                hosts={hosts}
+                value={hostId}
+                disabled={streamBusy || !key}
+                onChange={setHostId}
+                onAdd={async (name) => {
+                  const res = await fetch("/api/streamer-auctions/hosts", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ key, name }),
+                  });
+                  const data = (await res.json()) as {
+                    host?: StreamHost;
+                    hosts?: StreamHost[];
+                    error?: string;
+                  };
+                  if (!res.ok || !data.host) {
+                    setError(data.error || "Couldn't add that streamer.");
+                    return;
+                  }
+                  setHosts(data.hosts || []);
+                  setHostId(data.host.id);
+                }}
+              />
+            </div>
             <label
               className="mt-4 block text-sm text-zinc-500"
               htmlFor="auction-streamer-started"
@@ -379,9 +429,13 @@ export default function AuctionStreamerHome() {
             />
             <button
               type="button"
-              disabled={streamBusy || !key}
+              disabled={streamBusy || !key || !hostId}
               onClick={() => {
                 void (async () => {
+                  if (!hostId) {
+                    setError("Pick a streamer.");
+                    return;
+                  }
                   setStreamBusy(true);
                   setError(null);
                   try {
@@ -397,7 +451,7 @@ export default function AuctionStreamerHome() {
                     const res = await fetch("/api/streamer-auctions/start", {
                       method: "POST",
                       headers: { "Content-Type": "application/json" },
-                      body: JSON.stringify({ key, startedAt }),
+                      body: JSON.stringify({ key, startedAt, hostId }),
                     });
                     const data = (await res.json()) as { error?: string };
                     if (!res.ok) {
@@ -425,8 +479,8 @@ export default function AuctionStreamerHome() {
         )}
 
         {stream && (
-          <div className="mt-6 lg:grid lg:grid-cols-[minmax(18rem,24rem)_minmax(0,1fr)] lg:items-start lg:gap-6">
-            <Reveal>
+          <div className="mt-6 md:grid md:grid-cols-[minmax(18rem,22rem)_minmax(0,1fr)] md:items-start md:gap-6">
+            <Reveal className="md:sticky md:top-4">
               <section className="hub-live rounded-3xl p-5 sm:p-6">
                 <p className="inline-flex items-center gap-2 text-xs font-semibold tracking-[0.16em] text-white/70 uppercase">
                   <span className="size-1.5 animate-pulse rounded-full bg-emerald-400" />
@@ -437,7 +491,75 @@ export default function AuctionStreamerHome() {
                 </h2>
                 <p className="mt-1 text-sm text-white/55">
                   Live · {formatUptime(stream.start)}
+                  {currentHost?.name ? ` · ${currentHost.name}` : ""}
                 </p>
+                <p className="mt-4 text-sm text-white/55">Host</p>
+                <div className="mt-1">
+                  <HostPicker
+                    hosts={hosts}
+                    value={hostId}
+                    tone="dark"
+                    disabled={streamBusy || !key}
+                    onChange={setHostId}
+                    onAdd={async (name) => {
+                      const res = await fetch("/api/streamer-auctions/hosts", {
+                        method: "POST",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify({ key, name }),
+                      });
+                      const data = (await res.json()) as {
+                        host?: StreamHost;
+                        hosts?: StreamHost[];
+                        error?: string;
+                      };
+                      if (!res.ok || !data.host) {
+                        setError(data.error || "Couldn't add that streamer.");
+                        return;
+                      }
+                      setHosts(data.hosts || []);
+                      setHostId(data.host.id);
+                    }}
+                  />
+                </div>
+                <button
+                  type="button"
+                  disabled={streamBusy || !key || !hostId}
+                  onClick={() => {
+                    void (async () => {
+                      setStreamBusy(true);
+                      setError(null);
+                      try {
+                        const res = await fetch("/api/streamer-auctions/swap", {
+                          method: "POST",
+                          headers: { "Content-Type": "application/json" },
+                          body: JSON.stringify({ key, hostId }),
+                        });
+                        const data = (await res.json()) as { error?: string };
+                        if (!res.ok) {
+                          setError(data.error || "Couldn't swap streamers.");
+                          return;
+                        }
+                        setMineView(true);
+                        await refresh();
+                      } catch {
+                        setError("Couldn't swap streamers.");
+                      } finally {
+                        setStreamBusy(false);
+                      }
+                    })();
+                  }}
+                  className="mt-3 w-full rounded-2xl bg-white/15 py-3 text-sm font-medium text-white disabled:opacity-50"
+                >
+                  {currentHost ? "Swap streamers" : "Set streamer"}
+                </button>
+                {currentHost ? (
+                  <DayViewToggle
+                    mine={mineView}
+                    hostName={currentHost.name}
+                    tone="dark"
+                    onChange={setMineView}
+                  />
+                ) : null}
                 <p className="mt-4 text-xs tracking-wide text-white/45 uppercase">
                   Sales
                 </p>

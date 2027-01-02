@@ -9,7 +9,14 @@ import {
 } from "./client";
 import { loadTikTokTokens, saveTikTokTokens } from "./store";
 import { summarizeAuctionStream } from "@/dash/auctionCalSummary";
+import { parseHostShifts, type HostShift, type StreamHost } from "@/dash/streamHosts";
 import { cleanAuctionTitle } from "./auctionWheels";
+import {
+  endShifts,
+  listStreamHosts,
+  startShifts,
+  swapShifts,
+} from "./streamHostsAdmin";
 import type { TikTokRawOrder } from "./types";
 
 export type AuctionOrder = {
@@ -29,6 +36,7 @@ export type AuctionStream = {
   status: "live" | "ended";
   orders: AuctionOrder[];
   prizeCosts: Record<string, number>;
+  hostShifts: HostShift[];
   lastPollAt: number | null;
   lastPollOk: boolean | null;
   lastPollMsg: string;
@@ -121,6 +129,7 @@ function parseStream(
     status: data?.status === "live" ? "live" : "ended",
     orders: parseOrders(data?.ordersJson).sort((a, b) => b.created - a.created),
     prizeCosts: parsePrizeCosts(data?.prizeCostsJson),
+    hostShifts: parseHostShifts(data?.hostsJson),
     lastPollAt: typeof data?.lastPollAt === "number" ? data.lastPollAt : null,
     lastPollOk: typeof data?.lastPollOk === "boolean" ? data.lastPollOk : null,
     lastPollMsg:
@@ -196,14 +205,21 @@ export async function findLiveAuctionStream(): Promise<AuctionStream | null> {
 }
 
 export async function getAuctionStreamerHub() {
-  const stream = await findLiveAuctionStream();
+  const [stream, hosts] = await Promise.all([
+    findLiveAuctionStream(),
+    listStreamHosts(),
+  ]);
   return {
     live: Boolean(stream),
     stream,
+    hosts,
   };
 }
 
-export async function startAuctionStream(startedAt?: number | null) {
+export async function startAuctionStream(
+  startedAt: number | null | undefined,
+  host: StreamHost,
+) {
   const live = await findLiveAuctionStream();
   if (live) {
     throw new Error("An Auctions stream is already live.");
@@ -214,6 +230,7 @@ export async function startAuctionStream(startedAt?: number | null) {
       ? Math.min(startedAt, now)
       : now;
   const id = newId();
+  const hostShifts = startShifts(host, start);
   await streamRef(id).set({
     name: "Turbo TCG Auctions",
     start,
@@ -221,6 +238,7 @@ export async function startAuctionStream(startedAt?: number | null) {
     status: "live",
     ordersJson: "[]",
     prizeCostsJson: "{}",
+    hostsJson: JSON.stringify(hostShifts),
     lastPollAt: null,
     lastPollOk: null,
     lastPollMsg: "starting",
@@ -240,7 +258,22 @@ export async function startAuctionStream(startedAt?: number | null) {
     status: "live",
     ordersJson: "[]",
     prizeCostsJson: "{}",
+    hostsJson: JSON.stringify(hostShifts),
   });
+}
+
+export async function swapAuctionHost(host: StreamHost) {
+  const live = await findLiveAuctionStream();
+  if (!live) throw new Error("No live Auctions stream");
+  const hostShifts = swapShifts(live.hostShifts, host, Date.now(), live.start);
+  await streamRef(live.id).set(
+    {
+      hostsJson: JSON.stringify(hostShifts),
+      updatedAt: FieldValue.serverTimestamp(),
+    },
+    { merge: true },
+  );
+  return hostShifts;
 }
 
 export async function setAuctionPrizeCost(roundId: string, cost: number) {
@@ -273,6 +306,7 @@ export async function endAuctionStream() {
     {
       end,
       status: "ended",
+      hostsJson: JSON.stringify(endShifts(live.hostShifts, end)),
       updatedAt: FieldValue.serverTimestamp(),
     },
     { merge: true },
@@ -310,7 +344,9 @@ export async function setAuctionStreamStart(startedAt: number) {
 
 export async function pollLiveAuctionStream() {
   const stream = await findLiveAuctionStream();
-  if (!stream) return { live: false as const, stream: null };
+  if (!stream) {
+    return { live: false as const, stream: null, hosts: await listStreamHosts() };
+  }
 
   const [tokens, main] = await Promise.all([
     loadTikTokTokens("tiktok2"),
@@ -329,6 +365,7 @@ export async function pollLiveAuctionStream() {
     );
     return {
       live: true as const,
+      hosts: await listStreamHosts(),
       stream: { ...stream, lastPollAt: Date.now(), lastPollOk: false, lastPollMsg: msg },
     };
   };
@@ -384,6 +421,7 @@ export async function pollLiveAuctionStream() {
     });
     return {
       live: true as const,
+      hosts: await listStreamHosts(),
       stream: {
         ...stream,
         orders,

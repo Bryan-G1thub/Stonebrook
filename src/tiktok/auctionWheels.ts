@@ -197,6 +197,57 @@ export function splitAuctionWheels(
   };
 }
 
+export function splitAuctionWheelsForHost(
+  orders: AuctionWheelOrder[],
+  prizeCosts: Record<string, number>,
+  belongs: (created: number) => boolean,
+): AuctionWheelSummary {
+  const full = splitAuctionWheels(orders, prizeCosts);
+  const wheels = full.wheels
+    .map((wheel) => {
+      const kept = wheel.orders.filter((order) => belongs(order.created));
+      const prizeKept =
+        wheel.prize && belongs(wheel.prize.created) ? wheel.prize : null;
+      if (kept.length === 0 && !prizeKept) return null;
+      return finishWheel(
+        {
+          id: wheel.id,
+          number: wheel.number,
+          orders: kept,
+          prize: prizeKept,
+          open: wheel.open,
+        },
+        prizeKept ? prizeCosts : {},
+      );
+    })
+    .filter((wheel): wheel is AuctionWheel => !!wheel);
+  const giveaways = full.giveaways.filter((order) => belongs(order.created));
+  const summary = wheels.reduce(
+    (acc, wheel) => {
+      acc.rev += wheel.rev;
+      acc.cost += wheel.cost;
+      acc.fee += wheel.fee;
+      acc.net += wheel.net;
+      acc.gemCount += wheel.gemCount;
+      return acc;
+    },
+    { rev: 0, cost: 0, fee: 0, net: 0, gemCount: 0 },
+  );
+  const average = completedWheelSpinAverage(wheels);
+  return {
+    wheels,
+    giveaways,
+    rev: r2(summary.rev),
+    cost: r2(summary.cost),
+    fee: r2(summary.fee),
+    net: r2(summary.net),
+    gemCount: summary.gemCount,
+    completedWheels: average.completedWheels,
+    completedSpins: average.completedSpins,
+    averageSpins: average.averageSpins,
+  };
+}
+
 export function auctionMarginLabel(net: number, rev: number) {
   return formatMargin(net, rev);
 }

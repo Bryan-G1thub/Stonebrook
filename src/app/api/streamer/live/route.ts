@@ -42,7 +42,8 @@ export async function GET(req: NextRequest) {
       }
     }
 
-    const hub = await getStreamerHub();
+    const hostId = req.nextUrl.searchParams.get("host");
+    const hub = await getStreamerHub(hostId);
     return NextResponse.json(hub);
   } catch (error) {
     const message = error instanceof Error ? error.message : "failed";

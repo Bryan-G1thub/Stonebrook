@@ -4,6 +4,12 @@ import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useDashAuth } from "@/dash/auth";
 import { FlipValue } from "@/dash/FlipValue";
+import { HostFilter } from "@/dash/HostPicker";
+import {
+  timeBelongsToHost,
+  uniqueShiftHosts,
+  type HostShift,
+} from "@/dash/streamHosts";
 import { formatMargin, money } from "@/dash/streamCalc";
 import {
   formatClock,
@@ -17,6 +23,7 @@ import {
   GEM_PACK_COST,
   cleanAuctionTitle,
   splitAuctionWheels,
+  splitAuctionWheelsForHost,
   type AuctionWheel,
   type AuctionWheelOrder,
 } from "@/tiktok/auctionWheels";
@@ -29,6 +36,7 @@ type AuctionStreamDetail = {
   status: "live" | "ended";
   orders: AuctionWheelOrder[];
   prizeCosts: Record<string, number>;
+  hostShifts?: HostShift[];
   lastPollAt: number | null;
   lastPollOk: boolean | null;
   lastPollMsg: string;
@@ -76,6 +84,7 @@ function streamFromBoard(
     status: live ? "live" : "ended",
     orders,
     prizeCosts: {},
+    hostShifts: [],
     lastPollAt: board.lastPollAt,
     lastPollOk: board.lastPollOk,
     lastPollMsg: board.lastPollMsg,
@@ -146,6 +155,7 @@ export default function AuctionBoard({ streamId }: { streamId: string }) {
   const [board, setBoard] = useState<TikTok2Board | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [now, setNow] = useState(() => Date.now());
+  const [hostFilter, setHostFilter] = useState("");
 
   useEffect(() => {
     if (!user) return;
@@ -206,10 +216,20 @@ export default function AuctionBoard({ streamId }: { streamId: string }) {
     return () => window.clearInterval(id);
   }, [stream?.status, stream?.id]);
 
-  const summary = useMemo(
-    () => splitAuctionWheels(stream?.orders || [], stream?.prizeCosts || {}),
+  const hostChoices = useMemo(
+    () => uniqueShiftHosts(stream?.hostShifts || []),
     [stream],
   );
+  const summary = useMemo(() => {
+    const orders = stream?.orders || [];
+    const prizeCosts = stream?.prizeCosts || {};
+    if (hostFilter) {
+      return splitAuctionWheelsForHost(orders, prizeCosts, (created) =>
+        timeBelongsToHost(stream?.hostShifts || [], hostFilter, created),
+      );
+    }
+    return splitAuctionWheels(orders, prizeCosts);
+  }, [stream, hostFilter]);
   const live = stream?.status === "live";
 
   return (
@@ -234,6 +254,11 @@ export default function AuctionBoard({ streamId }: { streamId: string }) {
                 {stream.lastPollMsg ? ` · ${stream.lastPollMsg}` : ""}
               </p>
             ) : null}
+            <HostFilter
+              hosts={hostChoices}
+              value={hostFilter}
+              onChange={setHostFilter}
+            />
           </div>
           <div className="flex shrink-0 items-center gap-2">
             <ThemeToggle />
