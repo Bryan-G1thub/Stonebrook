@@ -17,6 +17,7 @@ export async function POST(req: NextRequest) {
     }
     const body = (await req.json()) as {
       key?: string;
+      streamId?: string;
       roundId?: string;
       packs?: Record<string, number | string>;
     };
@@ -35,7 +36,7 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    const stream = await setLiveBreakPacks(body.roundId, packs);
+    const stream = await setLiveBreakPacks(body.roundId, packs, body.streamId);
     return NextResponse.json({ ok: true, stream });
   } catch (error) {
     const message = error instanceof Error ? error.message : "failed";

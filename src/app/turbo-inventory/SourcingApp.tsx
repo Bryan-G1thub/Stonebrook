@@ -3,7 +3,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { onAuthStateChanged, signInWithEmailAndPassword, signOut, type User } from "firebase/auth";
-import { onSnapshot } from "firebase/firestore";
 import { MoreVertical, Trash2, X } from "lucide-react";
 import { ThemeToggle } from "@/dash/theme";
 import SoldHistory from "./SoldHistory";
@@ -33,10 +32,9 @@ import {
   generateId,
   migrateSharedInventory,
   hasInventory,
-  parseDatabase,
-  sharedStockRef,
   transactDatabase,
   upsertProduct,
+  watchInventory,
 } from "@/turbo-inventory/storage";
 import {
   emptyDatabase,
@@ -170,13 +168,9 @@ export default function SourcingApp({
       setLoaded(true);
     }, 8000);
     void migrateSharedInventory(user.uid).catch(() => {});
-    const unsubscribe = onSnapshot(
-      sharedStockRef(),
-      (snapshot) => {
+    const unsubscribe = watchInventory(
+      (remote) => {
         window.clearTimeout(slow);
-        const remote = snapshot.exists()
-          ? parseDatabase(snapshot.data())
-          : emptyDatabase();
         if (!hasInventory(remote) && !migrated) {
           migrated = true;
           void migrateSharedInventory(user.uid)

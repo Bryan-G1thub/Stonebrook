@@ -1,11 +1,30 @@
-import { doc, getDoc, runTransaction } from "firebase/firestore";
+import {
+  collection,
+  doc,
+  getDoc,
+  getDocs,
+  onSnapshot,
+  runTransaction,
+  type Transaction,
+  type Unsubscribe,
+} from "firebase/firestore";
 import { turboWorkspaceId } from "@/dash/workspace";
 import { inventoryDb } from "./firebase";
 import {
   hasInventory,
-  inventoryPayload,
   parseDatabase,
 } from "./parse";
+import {
+  assembleInventory,
+  assembleInventoryFromDocs,
+  chunkSales,
+  IMAGES_DOC_ID,
+  imagesDocumentPayload,
+  salesChunkCount,
+  salesChunkDocId,
+  STOCK_DOC_ID,
+  stockDocumentPayload,
+} from "./stockLayout";
 import {
   emptyDatabase,
   type InventoryDatabase,
@@ -20,14 +39,47 @@ function isBrowser() {
   return typeof window !== "undefined";
 }
 
-export function sharedStockRef() {
-  return doc(
+export function inventoryCol() {
+  return collection(
     inventoryDb(),
     "workspaces",
     turboWorkspaceId(),
     "inventory",
-    "stock",
   );
+}
+
+export function sharedStockRef() {
+  return doc(inventoryCol(), STOCK_DOC_ID);
+}
+
+function salesChunkRef(index: number) {
+  return doc(inventoryCol(), salesChunkDocId(index));
+}
+
+function imagesRef() {
+  return doc(inventoryCol(), IMAGES_DOC_ID);
+}
+
+export function watchInventory(
+  onData: (database: InventoryDatabase) => void,
+  onError?: (error: Error) => void,
+): Unsubscribe {
+  return onSnapshot(
+    inventoryCol(),
+    (snapshot) => {
+      const docs: Record<string, unknown> = {};
+      for (const entry of snapshot.docs) docs[entry.id] = entry.data();
+      onData(assembleInventoryFromDocs(docs));
+    },
+    (error) => onError?.(error),
+  );
+}
+
+async function readInventoryDocs() {
+  const snap = await getDocs(inventoryCol());
+  const docs: Record<string, unknown> = {};
+  for (const entry of snap.docs) docs[entry.id] = entry.data();
+  return assembleInventoryFromDocs(docs);
 }
 
 export function loadDatabase(): InventoryDatabase {
@@ -48,18 +100,58 @@ export function cacheDatabaseLocally(database: InventoryDatabase) {
   localStorage.setItem(STORAGE_KEY, JSON.stringify(parseDatabase(database)));
 }
 
+export async function readInventoryTx(tx: Transaction) {
+  const stockSnap = await tx.get(sharedStockRef());
+  const stock = stockSnap.data() || {};
+  const chunkCount = salesChunkCount(stock);
+  const salesChunks = [];
+  for (let index = 0; index < chunkCount; index += 1) {
+    const snap = await tx.get(salesChunkRef(index));
+    salesChunks.push(snap.data() || { sales: [] });
+  }
+  const imagesSnap = await tx.get(imagesRef());
+  return {
+    database: assembleInventory({
+      stock,
+      salesChunks: chunkCount > 0 ? salesChunks : undefined,
+      images: imagesSnap.data(),
+    }),
+    salesChunks: chunkCount,
+  };
+}
+
+export function writeInventoryTx(
+  tx: Transaction,
+  database: InventoryDatabase,
+  previousChunks: number,
+) {
+  const chunks = chunkSales(database.sales);
+  tx.set(sharedStockRef(), {
+    ...stockDocumentPayload(database, chunks.length),
+    updatedAt: new Date().toISOString(),
+  });
+  chunks.forEach((sales, index) => {
+    tx.set(salesChunkRef(index), {
+      sales,
+      updatedAt: new Date().toISOString(),
+    });
+  });
+  for (let index = chunks.length; index < previousChunks; index += 1) {
+    tx.delete(salesChunkRef(index));
+  }
+  tx.set(imagesRef(), {
+    ...imagesDocumentPayload(database),
+    updatedAt: new Date().toISOString(),
+  });
+}
+
 export async function transactDatabase(
   recipe: (current: InventoryDatabase) => InventoryDatabase,
 ): Promise<InventoryDatabase> {
-  const ref = sharedStockRef();
   const next = await runTransaction(inventoryDb(), async (tx) => {
-    const snap = await tx.get(ref);
-    const current = snap.exists() ? parseDatabase(snap.data()) : emptyDatabase();
-    const updated = parseDatabase(recipe(current));
-    tx.set(ref, {
-      ...inventoryPayload(updated),
-      updatedAt: new Date().toISOString(),
-    });
+    const current = await readInventoryTx(tx);
+    const updated = parseDatabase(recipe(current.database));
+    writeInventoryTx(tx, updated, current.salesChunks);
     return updated;
   });
   cacheDatabaseLocally(next);
@@ -73,11 +165,7 @@ export function saveDatabase(database: InventoryDatabase) {
 }
 
 export async function migrateSharedInventory(uid: string) {
-  const ref = sharedStockRef();
-  const sharedSnap = await getDoc(ref);
-  const shared = sharedSnap.exists()
-    ? parseDatabase(sharedSnap.data())
-    : emptyDatabase();
+  const shared = await readInventoryDocs();
   if (hasInventory(shared)) return shared;
 
   const personalSnap = await getDoc(doc(inventoryDb(), "inventories", uid));
@@ -88,16 +176,9 @@ export async function migrateSharedInventory(uid: string) {
   if (!hasInventory(source)) return shared;
 
   return runTransaction(inventoryDb(), async (tx) => {
-    const again = await tx.get(ref);
-    const current = again.exists()
-      ? parseDatabase(again.data())
-      : emptyDatabase();
-    if (hasInventory(current)) return current;
-    tx.set(ref, {
-      ...inventoryPayload(source),
-      updatedAt: new Date().toISOString(),
-      migratedFrom: uid,
-    });
+    const current = await readInventoryTx(tx);
+    if (hasInventory(current.database)) return current.database;
+    writeInventoryTx(tx, source, current.salesChunks);
     return source;
   });
 }
@@ -150,3 +231,4 @@ export function upsertProduct(
     };
   });
 }
+

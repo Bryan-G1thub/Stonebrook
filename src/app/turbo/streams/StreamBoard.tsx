@@ -710,8 +710,12 @@ export default function StreamBoard({ streamId }: { streamId: string }) {
                           );
                         }
                         await setBreakPacks(stream.id, activeRound.id, packs);
-                      } catch {
-                        setError("Couldn't save pack counts.");
+                      } catch (err) {
+                        setError(
+                          err instanceof Error && err.message
+                            ? err.message
+                            : "Couldn't save pack counts.",
+                        );
                       } finally {
                         setPackSaving(false);
                       }

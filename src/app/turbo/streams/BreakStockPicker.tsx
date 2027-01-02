@@ -1,9 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { onSnapshot } from "firebase/firestore";
-import { parseDatabase } from "@/turbo-inventory/parse";
-import { sharedStockRef } from "@/turbo-inventory/storage";
+import { watchInventory } from "@/turbo-inventory/storage";
 import { looseInventoryMatch } from "@/turbo-inventory/names";
 import { breakPullLocation } from "@/turbo-inventory/locations";
 import { unitsOnHand } from "@/turbo-inventory/stack";
@@ -30,10 +28,9 @@ export default function BreakStockPicker({
   const [dropActive, setDropActive] = useState(false);
 
   useEffect(() => {
-    return onSnapshot(
-      sharedStockRef(),
-      (snap) => {
-        setDatabase(parseDatabase(snap.data()));
+    return watchInventory(
+      (database) => {
+        setDatabase(database);
         setError(null);
       },
       (err) => {

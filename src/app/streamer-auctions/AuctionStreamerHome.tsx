@@ -1,10 +1,17 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "next/navigation";
-import { money } from "@/dash/streamCalc";
+import { formatMargin, money } from "@/dash/streamCalc";
 import { formatClock, formatStreamTitle, formatUptime } from "@/dash/streamLabel";
 import { ThemeToggle } from "@/dash/theme";
+import {
+  AUCTION_FEE_PCT,
+  GEM_PACK_COST,
+  cleanAuctionTitle,
+  splitAuctionWheels,
+  type AuctionWheel,
+} from "@/tiktok/auctionWheels";
 
 type AuctionOrder = {
   id: string;
@@ -22,6 +29,7 @@ type AuctionStream = {
   end: number | null;
   status: string;
   orders: AuctionOrder[];
+  prizeCosts?: Record<string, number>;
   lastPollAt: number | null;
   lastPollOk: boolean | null;
   lastPollMsg: string;
@@ -30,6 +38,123 @@ type AuctionStream = {
 function toDatetimeLocalValue(ms: number) {
   const local = new Date(ms - new Date(ms).getTimezoneOffset() * 60_000);
   return local.toISOString().slice(0, 16);
+}
+
+function orderTitle(order: AuctionOrder) {
+  return cleanAuctionTitle(order.productName) || "Sale";
+}
+
+function WheelCard({
+  wheel,
+  draft,
+  busy,
+  onDraft,
+  onSave,
+}: {
+  wheel: AuctionWheel;
+  draft: string;
+  busy: boolean;
+  onDraft: (value: string) => void;
+  onSave: () => void;
+}) {
+  return (
+    <section className="hub-card mt-5 rounded-3xl p-5">
+      <div className="flex items-start justify-between gap-3">
+        <div>
+          <p className="text-xs font-medium tracking-[0.16em] text-zinc-500 uppercase">
+            Wheel {wheel.number}
+            {wheel.open ? " · live" : ""}
+          </p>
+          <h2 className="mt-1 text-xl font-semibold tracking-tight">
+            {wheel.prize
+              ? orderTitle(wheel.prize)
+              : "Prize still on the wheel"}
+          </h2>
+        </div>
+        <div className="text-right">
+          <p className="text-[11px] tracking-wide text-zinc-400 uppercase">
+            Sales
+          </p>
+          <p className="turbo-num mt-1 text-2xl">{money(wheel.rev)}</p>
+        </div>
+      </div>
+
+      <dl className="mt-4 grid grid-cols-2 gap-2 text-sm">
+        <div className="rounded-xl bg-zinc-50 px-3 py-2">
+          <dt className="text-[11px] tracking-wide text-zinc-400 uppercase">
+            Gem packs
+          </dt>
+          <dd className="mt-1">
+            {wheel.gemCount} · {money(wheel.gemCost)}
+          </dd>
+        </div>
+        <div className="rounded-xl bg-zinc-50 px-3 py-2">
+          <dt className="text-[11px] tracking-wide text-zinc-400 uppercase">
+            Prize cost
+          </dt>
+          <dd className="mt-1">{money(wheel.prizeCost)}</dd>
+        </div>
+        <div className="rounded-xl bg-zinc-50 px-3 py-2">
+          <dt className="text-[11px] tracking-wide text-zinc-400 uppercase">
+            Fee {AUCTION_FEE_PCT}%
+          </dt>
+          <dd className="mt-1">{money(wheel.fee)}</dd>
+        </div>
+        <div className="rounded-xl bg-zinc-50 px-3 py-2">
+          <dt className="text-[11px] tracking-wide text-zinc-400 uppercase">
+            Margin
+          </dt>
+          <dd
+            className={`mt-1 font-medium ${
+              wheel.net >= 0 ? "text-emerald-600" : "text-red-600"
+            }`}
+          >
+            {formatMargin(wheel.net, wheel.rev)} · {money(wheel.net)}
+          </dd>
+        </div>
+      </dl>
+
+      <label className="mt-4 block text-sm text-zinc-500" htmlFor={`prize-${wheel.id}`}>
+        Prize cost
+      </label>
+      <div className="mt-1 flex gap-2">
+        <input
+          id={`prize-${wheel.id}`}
+          type="number"
+          min="0"
+          step="0.01"
+          inputMode="decimal"
+          value={draft}
+          onChange={(event) => onDraft(event.target.value)}
+          placeholder="0.00"
+          className="min-w-0 flex-1 rounded-xl border border-zinc-300 bg-white px-3 py-3 text-base outline-none focus:border-zinc-900"
+        />
+        <button
+          type="button"
+          disabled={busy}
+          onClick={onSave}
+          className="shrink-0 rounded-xl bg-zinc-900 px-4 text-sm font-medium text-white disabled:bg-zinc-300"
+        >
+          {busy ? "Saving…" : "Save"}
+        </button>
+      </div>
+      <p className="mt-2 text-xs text-zinc-400">
+        Gem packs are ${GEM_PACK_COST.toFixed(2)} each. Prize cost is entered here.
+      </p>
+
+      <ul className="mt-4 space-y-2">
+        {[...wheel.orders].reverse().map((order) => (
+          <li key={order.id} className="rounded-2xl bg-zinc-50 px-3 py-2 text-sm">
+            <p className="font-medium break-words">{orderTitle(order)}</p>
+            <p className="mt-0.5 text-zinc-500">
+              {money(order.amount)} · {formatClock(order.created)}
+              {order.status !== "paid" ? ` · ${order.status}` : ""}
+            </p>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
 }
 
 export default function AuctionStreamerHome() {
@@ -41,6 +166,8 @@ export default function AuctionStreamerHome() {
   const [startedAtDraft, setStartedAtDraft] = useState("");
   const [editStartDraft, setEditStartDraft] = useState("");
   const [streamBusy, setStreamBusy] = useState(false);
+  const [prizeDrafts, setPrizeDrafts] = useState<Record<string, string>>({});
+  const [prizeBusy, setPrizeBusy] = useState<string | null>(null);
 
   const refresh = useCallback(async () => {
     if (!key) {
@@ -86,9 +213,46 @@ export default function AuctionStreamerHome() {
     return () => window.clearInterval(id);
   }, [key, live, refresh]);
 
-  const paidSales = (stream?.orders || [])
-    .filter((order) => order.status === "paid")
-    .reduce((sum, order) => sum + order.amount, 0);
+  const summary = useMemo(
+    () => splitAuctionWheels(stream?.orders || [], stream?.prizeCosts || {}),
+    [stream],
+  );
+  const wheelsNewestFirst = [...summary.wheels].reverse();
+
+  const savePrizeCost = async (roundId: string) => {
+    const raw = (prizeDrafts[roundId] ?? "").trim();
+    const cost = raw === "" ? 0 : Number(raw);
+    if (!Number.isFinite(cost) || cost < 0) {
+      setError("Enter the prize cost.");
+      return;
+    }
+    setPrizeBusy(roundId);
+    setError(null);
+    try {
+      const res = await fetch("/api/streamer-auctions/prize-cost", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ key, roundId, cost }),
+      });
+      const data = (await res.json()) as {
+        error?: string;
+        prizeCosts?: Record<string, number>;
+      };
+      if (!res.ok) {
+        setError(data.error || "Couldn't save the prize cost.");
+        return;
+      }
+      setStream((current) =>
+        current
+          ? { ...current, prizeCosts: data.prizeCosts || current.prizeCosts }
+          : current,
+      );
+    } catch {
+      setError("Couldn't save the prize cost.");
+    } finally {
+      setPrizeBusy(null);
+    }
+  };
 
   return (
     <main className="hub-page min-h-dvh">
@@ -202,10 +366,39 @@ export default function AuctionStreamerHome() {
               <p className="mt-3 text-xs tracking-wide text-zinc-500 uppercase">
                 Sales
               </p>
-              <p className="turbo-num mt-2 text-3xl">{money(paidSales)}</p>
-              <p className="mt-2 text-sm text-white/55">
-                {stream.orders.length} order
-                {stream.orders.length === 1 ? "" : "s"}
+              <p className="turbo-num mt-2 text-3xl">{money(summary.rev)}</p>
+              <dl className="mt-4 grid grid-cols-2 gap-2 text-sm text-white/80">
+                <div>
+                  <dt className="text-[11px] tracking-wide text-white/45 uppercase">
+                    Cost
+                  </dt>
+                  <dd className="mt-1">{money(summary.cost)}</dd>
+                </div>
+                <div>
+                  <dt className="text-[11px] tracking-wide text-white/45 uppercase">
+                    Fee {AUCTION_FEE_PCT}%
+                  </dt>
+                  <dd className="mt-1">{money(summary.fee)}</dd>
+                </div>
+                <div>
+                  <dt className="text-[11px] tracking-wide text-white/45 uppercase">
+                    Net
+                  </dt>
+                  <dd className="mt-1">{money(summary.net)}</dd>
+                </div>
+                <div>
+                  <dt className="text-[11px] tracking-wide text-white/45 uppercase">
+                    Margin
+                  </dt>
+                  <dd className="mt-1">{formatMargin(summary.net, summary.rev)}</dd>
+                </div>
+              </dl>
+              <p className="mt-3 text-sm text-white/55">
+                {summary.wheels.length} wheel
+                {summary.wheels.length === 1 ? "" : "s"}
+                {" · "}
+                {summary.gemCount} gem pack
+                {summary.gemCount === 1 ? "" : "s"}
                 {stream.lastPollMsg ? ` · ${stream.lastPollMsg}` : ""}
               </p>
               <label
@@ -288,28 +481,56 @@ export default function AuctionStreamerHome() {
               </button>
             </section>
 
-            <ul className="mt-5 space-y-2">
-              {stream.orders.length === 0 ? (
-                <li className="hub-card rounded-3xl px-4 py-8 text-center text-sm text-zinc-500">
-                  Waiting for Auctions orders…
-                </li>
-              ) : (
-                stream.orders.map((order) => (
-                  <li
-                    key={order.id}
-                    className="hub-card rounded-2xl px-4 py-3 text-sm"
-                  >
-                    <p className="font-medium break-words">
-                      {order.productName || "Sale"}
-                    </p>
-                    <p className="mt-0.5 text-zinc-500">
-                      {money(order.amount)} · {formatClock(order.created)}
-                      {order.status !== "paid" ? ` · ${order.status}` : ""}
-                    </p>
-                  </li>
-                ))
-              )}
-            </ul>
+            {wheelsNewestFirst.length === 0 ? (
+              <p className="hub-card mt-5 rounded-3xl px-4 py-8 text-center text-sm text-zinc-500">
+                Waiting for Auctions orders…
+              </p>
+            ) : (
+              wheelsNewestFirst.map((wheel) => (
+                <WheelCard
+                  key={wheel.id}
+                  wheel={wheel}
+                  draft={
+                    prizeDrafts[wheel.id] ??
+                    (wheel.prizeCost ? String(wheel.prizeCost) : "")
+                  }
+                  busy={prizeBusy === wheel.id}
+                  onDraft={(value) =>
+                    setPrizeDrafts((current) => ({
+                      ...current,
+                      [wheel.id]: value,
+                    }))
+                  }
+                  onSave={() => {
+                    void savePrizeCost(wheel.id);
+                  }}
+                />
+              ))
+            )}
+
+            {summary.giveaways.length > 0 ? (
+              <section className="hub-card mt-5 rounded-3xl p-5">
+                <p className="text-xs font-medium tracking-wide text-violet-500/80 uppercase">
+                  Giveaways · {summary.giveaways.length}
+                </p>
+                <p className="mt-1 text-xs text-zinc-400">
+                  Logged here only — not wheel sales, not revenue.
+                </p>
+                <ul className="mt-3 space-y-2">
+                  {[...summary.giveaways].reverse().map((order) => (
+                    <li
+                      key={order.id}
+                      className="rounded-xl bg-violet-50 px-3 py-2 text-sm text-violet-950"
+                    >
+                      <p className="font-medium break-words">{orderTitle(order)}</p>
+                      <p className="mt-0.5 text-violet-700/70">
+                        {money(order.amount)} · {formatClock(order.created)}
+                      </p>
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            ) : null}
           </>
         )}
       </div>

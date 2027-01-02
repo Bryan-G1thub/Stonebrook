@@ -34,11 +34,11 @@ import { PRESET_COSTS } from "./streamTypes";
 import { normalizePackSkus } from "./packSkuMap";
 import { restoreBreakUnits } from "@/turbo-inventory/breakStock";
 import { applyBreakPacks } from "@/tiktok/breakPacks";
-import { inventoryPayload, parseDatabase } from "@/turbo-inventory/parse";
 import {
   cacheDatabaseLocally,
-  sharedStockRef,
+  readInventoryTx,
   transactDatabase,
+  writeInventoryTx,
 } from "@/turbo-inventory/storage";
 
 export { parseStream } from "./streamParse";
@@ -747,13 +747,12 @@ export async function setBreakPacks(
   packs: Record<string, number>,
 ) {
   const db = inventoryDb();
-  const stockRef = sharedStockRef();
-  let nextDatabase = parseDatabase(null);
+  let nextDatabase = null as Awaited<ReturnType<typeof readInventoryTx>>["database"] | null;
 
   const nextStream = await runTransaction(db, async (tx) => {
-    const [streamSnap, stockSnap, metaSnap] = await Promise.all([
+    const [streamSnap, inventory, metaSnap] = await Promise.all([
       tx.get(streamRef(streamId)),
-      tx.get(stockRef),
+      readInventoryTx(tx),
       tx.get(metaDoc()),
     ]);
     if (!streamSnap.exists()) throw new Error("Stream not found");
@@ -768,7 +767,7 @@ export async function setBreakPacks(
       stream,
       round,
       packs,
-      parseDatabase(stockSnap.data()),
+      inventory.database,
       normalizePackSkus(metaSnap.data()?.packSkus),
     );
     const rounds = stream.rounds.map((entry) =>
@@ -776,10 +775,7 @@ export async function setBreakPacks(
     );
     nextDatabase = applied.database;
 
-    tx.set(stockRef, {
-      ...inventoryPayload(applied.database),
-      updatedAt: new Date().toISOString(),
-    });
+    writeInventoryTx(tx, applied.database, inventory.salesChunks);
     tx.set(
       streamRef(streamId),
       {
@@ -803,7 +799,7 @@ export async function setBreakPacks(
     return { ...stream, rounds };
   });
 
-  cacheDatabaseLocally(nextDatabase);
+  if (nextDatabase) cacheDatabaseLocally(nextDatabase);
   return nextStream;
 }
 
@@ -967,7 +963,7 @@ export async function addBreakProduct(
   product: { barcode: string; name: string },
 ) {
   const stream = await getStream(streamId);
-  if (!stream || stream.status === "ended") return null;
+  if (!stream || isTrashed(stream)) return null;
   const barcode = product.barcode.trim();
   const name = product.name.trim() || barcode;
   if (!barcode) return stream;
@@ -1027,7 +1023,7 @@ export async function removeBreakProduct(
   costId: string,
 ) {
   const stream = await getStream(streamId);
-  if (!stream || stream.status === "ended") return null;
+  if (!stream || isTrashed(stream)) return null;
   const round = stream.rounds.find((entry) => entry.id === roundId);
   if (!round) return stream;
   const line = round.costs.find((item) => item.id === costId && item.preset);

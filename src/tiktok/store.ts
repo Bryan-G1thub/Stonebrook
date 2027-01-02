@@ -23,7 +23,7 @@ import {
 } from "@/dash/streamParse";
 import { formatStreamTitle } from "@/dash/streamLabel";
 import { turboWorkspaceId } from "@/dash/workspace";
-import { inventoryPayload, parseDatabase } from "@/turbo-inventory/parse";
+import { readAdminInventory, writeAdminInventory } from "@/turbo-inventory/stockAdmin";
 import { adminDb } from "./admin";
 import { applyBreakPacks } from "./breakPacks";
 import { dropForeignShopOrders, ingestOrders } from "./client";
@@ -196,6 +196,18 @@ export async function writePollStatus(
   );
 }
 
+export async function getStreamById(
+  streamId: string,
+): Promise<BreakStream | null> {
+  const id = streamId.trim();
+  if (!id) return null;
+  const snap = await streamsCol().doc(id).get();
+  if (!snap.exists) return null;
+  const stream = parseStream(snap.id, snap.data() as Record<string, unknown>);
+  if (stream.deletedAt) return null;
+  return stream;
+}
+
 export async function findLiveStream(): Promise<BreakStream | null> {
   const snap = await streamsCol().where("status", "==", "live").limit(5).get();
   if (snap.empty) return null;
@@ -315,7 +327,6 @@ export async function commitStreamPoll(
 ) {
   const db = adminDb();
   const ref = streamsCol().doc(streamId);
-  const stockRef = db.doc(`workspaces/${workspaceId()}/inventory/stock`);
 
   const result = await db.runTransaction(async (tx) => {
     const snap = await tx.get(ref);
@@ -389,28 +400,21 @@ export async function commitStreamPoll(
           (line) => !(Number(line.qty) > 0),
         );
         if (untouched && draft.packs.some((pack) => pack.qty > 0)) {
-          const [stockSnap, metaSnap] = await Promise.all([
-            tx.get(stockRef),
+          const [inventory, metaSnap] = await Promise.all([
+            readAdminInventory(tx),
             tx.get(metaRef()),
           ]);
           const applied = applyBreakPacks(
             stream,
             target,
             packsForRound(draft, target),
-            parseDatabase(stockSnap.data()),
+            inventory.database,
             normalizePackSkus(metaSnap.data()?.packSkus),
           );
           rounds = rounds.map((round) =>
             round.id === target.id ? applied.round : round,
           );
-          tx.set(
-            stockRef,
-            {
-              ...inventoryPayload(applied.database),
-              updatedAt: FieldValue.serverTimestamp(),
-            },
-            { merge: true },
-          );
+          writeAdminInventory(tx, applied.database, inventory.salesChunks);
           tx.set(
             metaRef(),
             {

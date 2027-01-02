@@ -17,6 +17,7 @@ export async function POST(req: NextRequest) {
     }
     const body = (await req.json()) as {
       key?: string;
+      streamId?: string;
       roundId?: string;
       barcode?: string;
       costId?: string;
@@ -34,6 +35,7 @@ export async function POST(req: NextRequest) {
       barcode: body.barcode,
       costId: body.costId,
       action: body.action,
+      streamId: body.streamId,
     });
     return NextResponse.json({ ok: true, stream });
   } catch (error) {

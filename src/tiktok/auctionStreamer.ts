@@ -8,6 +8,7 @@ import {
   mapStatus,
 } from "./client";
 import { loadTikTokTokens, saveTikTokTokens } from "./store";
+import { cleanAuctionTitle } from "./auctionWheels";
 import type { TikTokRawOrder } from "./types";
 
 export type AuctionOrder = {
@@ -26,6 +27,7 @@ export type AuctionStream = {
   end: number | null;
   status: "live" | "ended";
   orders: AuctionOrder[];
+  prizeCosts: Record<string, number>;
   lastPollAt: number | null;
   lastPollOk: boolean | null;
   lastPollMsg: string;
@@ -71,14 +73,37 @@ function parseOrders(raw: unknown): AuctionOrder[] {
   try {
     const parsed = JSON.parse(raw) as unknown;
     if (!Array.isArray(parsed)) return [];
-    return parsed.filter(
-      (item): item is AuctionOrder =>
-        !!item &&
-        typeof item === "object" &&
-        typeof (item as AuctionOrder).id === "string",
-    );
+    return parsed
+      .filter(
+        (item): item is AuctionOrder =>
+          !!item &&
+          typeof item === "object" &&
+          typeof (item as AuctionOrder).id === "string",
+      )
+      .map((item) => ({
+        ...item,
+        productName: cleanAuctionTitle(item.productName) || item.productName,
+      }));
   } catch {
     return [];
+  }
+}
+
+function parsePrizeCosts(raw: unknown): Record<string, number> {
+  if (typeof raw !== "string" || !raw) return {};
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return {};
+    }
+    const costs: Record<string, number> = {};
+    for (const [id, value] of Object.entries(parsed as Record<string, unknown>)) {
+      const amount = Number(value);
+      if (id && Number.isFinite(amount) && amount >= 0) costs[id] = amount;
+    }
+    return costs;
+  } catch {
+    return {};
   }
 }
 
@@ -94,11 +119,23 @@ function parseStream(
     end: typeof data?.end === "number" ? data.end : null,
     status: data?.status === "live" ? "live" : "ended",
     orders: parseOrders(data?.ordersJson).sort((a, b) => b.created - a.created),
+    prizeCosts: parsePrizeCosts(data?.prizeCostsJson),
     lastPollAt: typeof data?.lastPollAt === "number" ? data.lastPollAt : null,
     lastPollOk: typeof data?.lastPollOk === "boolean" ? data.lastPollOk : null,
     lastPollMsg:
       typeof data?.lastPollMsg === "string" ? data.lastPollMsg : "idle",
   };
+}
+
+function auctionProductName(raw: TikTokRawOrder) {
+  const titles = (raw.line_items || [])
+    .map((item) => cleanAuctionTitle(item.product_name))
+    .filter(Boolean);
+  if (titles.length) return titles.join(" · ");
+  const fallback = (raw.line_items || [])
+    .map((item) => cleanAuctionTitle(item.sku_name || item.seller_sku || ""))
+    .filter(Boolean);
+  return fallback.join(" · ") || null;
 }
 
 function mapOrder(raw: TikTokRawOrder): AuctionOrder {
@@ -111,14 +148,7 @@ function mapOrder(raw: TikTokRawOrder): AuctionOrder {
     amount: auctionSaleAmount((raw.payment || {}) as Record<string, unknown>),
     status: mapStatus(raw.status),
     created: (raw.create_time || 0) * 1000,
-    productName:
-      raw.line_items
-        ?.map((item) =>
-          [item.product_name, item.sku_name, item.seller_sku]
-            .filter(Boolean)
-            .join(" "),
-        )
-        .join(" · ") || null,
+    productName: auctionProductName(raw),
   };
 }
 
@@ -159,6 +189,7 @@ export async function startAuctionStream(startedAt?: number | null) {
     end: null,
     status: "live",
     ordersJson: "[]",
+    prizeCostsJson: "{}",
     lastPollAt: null,
     lastPollOk: null,
     lastPollMsg: "starting",
@@ -174,7 +205,27 @@ export async function startAuctionStream(startedAt?: number | null) {
     start,
     status: "live",
     ordersJson: "[]",
+    prizeCostsJson: "{}",
   });
+}
+
+export async function setAuctionPrizeCost(roundId: string, cost: number) {
+  const live = await findLiveAuctionStream();
+  if (!live) throw new Error("No live Auctions stream");
+  const id = roundId.trim();
+  if (!id) throw new Error("Missing wheel.");
+  if (!Number.isFinite(cost) || cost < 0) {
+    throw new Error("Enter the prize cost.");
+  }
+  const prizeCosts = { ...live.prizeCosts, [id]: Math.round(cost * 100) / 100 };
+  await streamRef(live.id).set(
+    {
+      prizeCostsJson: JSON.stringify(prizeCosts),
+      updatedAt: FieldValue.serverTimestamp(),
+    },
+    { merge: true },
+  );
+  return prizeCosts;
 }
 
 export async function endAuctionStream() {

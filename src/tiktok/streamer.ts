@@ -22,10 +22,15 @@ import {
 } from "@/dash/streamParse";
 import { type BreakStream, type CostLine } from "@/dash/streamTypes";
 import { turboWorkspaceId } from "@/dash/workspace";
-import { inventoryPayload, parseDatabase } from "@/turbo-inventory/parse";
+import { parseDatabase } from "@/turbo-inventory/parse";
+import {
+  adminStockRef,
+  readAdminInventory,
+  writeAdminInventory,
+} from "@/turbo-inventory/stockAdmin";
 import { adminConfigured, adminDb } from "./admin";
 import { applyBreakPacks } from "./breakPacks";
-import { findLiveStream, listRecentStreams } from "./store";
+import { findLiveStream, getStreamById, listRecentStreams } from "./store";
 
 export function streamerKeyOk(key: string | null | undefined) {
   const expected = process.env.STREAMER_KEY?.trim();
@@ -246,34 +251,64 @@ export async function getStreamerHub() {
   };
 }
 
+async function resolveStreamerStream(
+  roundId: string,
+  streamId?: string | null,
+) {
+  if (streamId?.trim()) {
+    const stream = await getStreamById(streamId);
+    if (!stream) throw new Error("Stream not found");
+    return stream;
+  }
+
+  const live = await findLiveStream();
+  if (
+    live &&
+    (parseNextBreakId(roundId) != null ||
+      live.rounds.some((round) => round.id === roundId))
+  ) {
+    return live;
+  }
+
+  const recent = await listRecentStreams(40);
+  const match = recent.find((stream) =>
+    stream.rounds.some((round) => round.id === roundId),
+  );
+  if (match) return match;
+  if (!live) throw new Error("No live stream");
+  throw new Error("Break not found");
+}
+
 export async function setLiveBreakPacks(
   roundId: string,
   packs: Record<string, number>,
+  streamId?: string | null,
 ) {
   if (!adminConfigured()) throw new Error("Firebase Admin not configured");
-  const stream = await findLiveStream();
-  if (!stream) throw new Error("No live stream");
+  const stream = await resolveStreamerStream(roundId, streamId);
 
   const db = adminDb();
   const workspaceId = turboWorkspaceId();
   const streamRef = db.doc(`workspaces/${workspaceId}/streams/${stream.id}`);
-  const stockRef = db.doc(`workspaces/${workspaceId}/inventory/stock`);
   const metaRef = db.doc(`workspaces/${workspaceId}`);
 
   const nextStream = await db.runTransaction(async (tx) => {
-    const [streamSnap, stockSnap, metaSnap] = await Promise.all([
+    const [streamSnap, inventory, metaSnap] = await Promise.all([
       tx.get(streamRef),
-      tx.get(stockRef),
+      readAdminInventory(tx),
       tx.get(metaRef),
     ]);
-    if (!streamSnap.exists) throw new Error("No live stream");
+    if (!streamSnap.exists) throw new Error("Stream not found");
 
     const live = parseStream(
       streamSnap.id,
       streamSnap.data() as Record<string, unknown>,
     );
-    if (live.status !== "live" || live.deletedAt) {
-      throw new Error("No live stream");
+    if (live.deletedAt) {
+      throw new Error("Stream not found");
+    }
+    if (live.status !== "live" && parseNextBreakId(roundId) != null) {
+      throw new Error("Break not found");
     }
 
     const activeAt = Date.now();
@@ -317,27 +352,22 @@ export async function setLiveBreakPacks(
       }
     }
     if (!round) throw new Error("Break not found");
-    if (nextBreak && nextBreak.breakNumber === round.breakNumber) nextBreak = null;
+    if (live.status === "live" && nextBreak && nextBreak.breakNumber === round.breakNumber) {
+      nextBreak = null;
+    }
 
     const applied = applyBreakPacks(
       live,
       round,
       counts,
-      parseDatabase(stockSnap.data()),
+      inventory.database,
       normalizePackSkus(metaSnap.data()?.packSkus),
     );
     const rounds = live.rounds.map((entry) =>
       entry.id === applied.round.id ? applied.round : entry,
     );
 
-    tx.set(
-      stockRef,
-      {
-        ...inventoryPayload(applied.database),
-        updatedAt: FieldValue.serverTimestamp(),
-      },
-      { merge: true },
-    );
+    writeAdminInventory(tx, applied.database, inventory.salesChunks);
     tx.set(
       streamRef,
       {
@@ -345,8 +375,7 @@ export async function setLiveBreakPacks(
         roundsJson: packedRoundsJson(rounds),
         orders: FieldValue.delete(),
         rounds: FieldValue.delete(),
-        nextBreak,
-        activeAt,
+        ...(live.status === "live" ? { nextBreak, activeAt } : {}),
         updatedAt: FieldValue.serverTimestamp(),
       },
       { merge: true },
@@ -419,16 +448,10 @@ export function parseLiveStreamDoc(
   return parseStream(id, data);
 }
 
-function stockRef() {
-  return adminDb().doc(
-    `workspaces/${turboWorkspaceId()}/inventory/stock`,
-  );
-}
-
 /** Product names only — no stock counts or costs. */
 export async function listStreamerProducts() {
   if (!adminConfigured()) throw new Error("Firebase Admin not configured");
-  const snap = await stockRef().get();
+  const snap = await adminStockRef().get();
   const database = parseDatabase(snap.data());
   return database.products
     .map((product) => ({
@@ -444,10 +467,10 @@ export async function setLiveBreakProduct(input: {
   barcode?: string;
   costId?: string;
   action: "add" | "remove";
+  streamId?: string | null;
 }) {
   if (!adminConfigured()) throw new Error("Firebase Admin not configured");
-  const stream = await findLiveStream();
-  if (!stream) throw new Error("No live stream");
+  const stream = await resolveStreamerStream(input.roundId, input.streamId);
   if (parseNextBreakId(input.roundId) != null) {
     throw new Error("Add packs after this break starts");
   }
@@ -455,27 +478,26 @@ export async function setLiveBreakProduct(input: {
   const db = adminDb();
   const workspaceId = turboWorkspaceId();
   const streamRef = db.doc(`workspaces/${workspaceId}/streams/${stream.id}`);
-  const inventoryRef = stockRef();
   const metaRef = db.doc(`workspaces/${workspaceId}`);
 
   const nextStream = await db.runTransaction(async (tx) => {
-    const [streamSnap, stockSnap, metaSnap] = await Promise.all([
+    const [streamSnap, inventorySnap, metaSnap] = await Promise.all([
       tx.get(streamRef),
-      tx.get(inventoryRef),
+      readAdminInventory(tx),
       tx.get(metaRef),
     ]);
-    if (!streamSnap.exists) throw new Error("No live stream");
+    if (!streamSnap.exists) throw new Error("Stream not found");
     const live = parseStream(
       streamSnap.id,
       streamSnap.data() as Record<string, unknown>,
     );
-    if (live.status !== "live" || live.deletedAt) {
-      throw new Error("No live stream");
+    if (live.deletedAt) {
+      throw new Error("Stream not found");
     }
     const round = live.rounds.find((entry) => entry.id === input.roundId);
     if (!round) throw new Error("Break not found");
 
-    const inventory = parseDatabase(stockSnap.data());
+    const inventory = inventorySnap.database;
     const packSkus = normalizePackSkus(metaSnap.data()?.packSkus);
     let working = round;
     let database = inventory;
@@ -545,14 +567,7 @@ export async function setLiveBreakProduct(input: {
       entry.id === working.id ? working : entry,
     );
     if (database !== inventory) {
-      tx.set(
-        inventoryRef,
-        {
-          ...inventoryPayload(database),
-          updatedAt: FieldValue.serverTimestamp(),
-        },
-        { merge: true },
-      );
+      writeAdminInventory(tx, database, inventorySnap.salesChunks);
     }
     tx.set(
       streamRef,

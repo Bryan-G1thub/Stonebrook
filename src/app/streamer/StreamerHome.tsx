@@ -49,10 +49,6 @@ type WeekStats = {
   ripped: RippedRow[];
 };
 
-function rippedPacks(packs: PackRow[]) {
-  return packs.filter((pack) => pack.qty > 0);
-}
-
 function RippedList({
   rows,
   empty,
@@ -140,6 +136,22 @@ export default function StreamerHome() {
       setStream(data.stream || null);
       setWeek(data.week || null);
       setPast(data.past || []);
+      setDrafts((prev) => {
+        const next = { ...prev };
+        for (const pastStream of data.past || []) {
+          for (const row of pastStream.breaks) {
+            const packDraft = { ...(next[row.id] || {}) };
+            for (const pack of row.packs) {
+              const packKey = pack.key || pack.name;
+              if (packDraft[packKey] == null) {
+                packDraft[packKey] = pack.qty > 0 ? String(pack.qty) : "";
+              }
+            }
+            next[row.id] = packDraft;
+          }
+        }
+        return next;
+      });
       if (data.stream) {
         const before = upcomingRef.current;
         upcomingRef.current =
@@ -191,10 +203,14 @@ export default function StreamerHome() {
       .catch(() => {});
   }, [key]);
 
-  const savePacks = async (roundId: string) => {
-    if (!key || savingId || !stream) return;
+  const savePacks = async (roundId: string, streamId?: string) => {
+    if (!key || savingId) return;
+    const source = streamId
+      ? past.find((item) => item.streamId === streamId) || null
+      : stream;
+    if (!source) return;
     const draft = drafts[roundId] || {};
-    const row = stream.breaks.find((item) => item.id === roundId);
+    const row = source.breaks.find((item) => item.id === roundId);
     const packs: Record<string, number> = {};
     for (const pack of row?.packs || []) {
       const packKey = pack.key || pack.name;
@@ -223,7 +239,12 @@ export default function StreamerHome() {
       const res = await fetch("/api/streamer/cost", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ key, roundId, packs }),
+        body: JSON.stringify({
+          key,
+          roundId,
+          packs,
+          streamId: streamId || source.streamId,
+        }),
       });
       const data = (await res.json()) as {
         stream?: StreamView;
@@ -234,18 +255,27 @@ export default function StreamerHome() {
         return;
       }
       if (data.stream) {
-        setStream(data.stream);
-        setLive(true);
-        upcomingRef.current =
-          data.stream.breaks.find((b) => b.upcoming) || null;
+        const savedView = data.stream;
+        if (streamId && streamId !== stream?.streamId) {
+          setPast((prev) =>
+            prev.map((item) =>
+              item.streamId === savedView.streamId ? savedView : item,
+            ),
+          );
+        } else {
+          setStream(savedView);
+          setLive(true);
+          upcomingRef.current =
+            savedView.breaks.find((b) => b.upcoming) || null;
+        }
         const saved =
-          data.stream.breaks.find((b) => b.id === roundId) ||
+          savedView.breaks.find((b) => b.id === roundId) ||
           (row?.upcoming
-            ? data.stream.breaks.find((b) => b.breakNumber === row.breakNumber)
+            ? savedView.breaks.find((b) => b.breakNumber === row.breakNumber)
             : undefined);
         setDrafts((prev) => {
           const next = { ...prev };
-          for (const item of data.stream!.breaks) {
+          for (const item of savedView.breaks) {
             const packDraft: Record<string, string> =
               item.id === saved?.id ? {} : { ...(next[item.id] || {}) };
             for (const pack of item.packs) {
@@ -270,6 +300,7 @@ export default function StreamerHome() {
     roundId: string,
     action: "add" | "remove",
     extra: { barcode?: string; costId?: string },
+    streamId?: string,
   ) => {
     if (!key || packBusy) return;
     setPackBusy(roundId);
@@ -278,7 +309,7 @@ export default function StreamerHome() {
       const res = await fetch("/api/streamer/break-product", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ key, roundId, action, ...extra }),
+        body: JSON.stringify({ key, roundId, action, streamId, ...extra }),
       });
       const data = (await res.json()) as {
         stream?: StreamView;
@@ -289,13 +320,22 @@ export default function StreamerHome() {
         return;
       }
       if (data.stream) {
-        setStream(data.stream);
-        setLive(true);
-        upcomingRef.current =
-          data.stream.breaks.find((b) => b.upcoming) || null;
+        const savedView = data.stream;
+        if (streamId && streamId !== stream?.streamId) {
+          setPast((prev) =>
+            prev.map((item) =>
+              item.streamId === savedView.streamId ? savedView : item,
+            ),
+          );
+        } else {
+          setStream(savedView);
+          setLive(true);
+          upcomingRef.current =
+            savedView.breaks.find((b) => b.upcoming) || null;
+        }
         setDrafts((prev) => {
           const next = { ...prev };
-          for (const item of data.stream!.breaks) {
+          for (const item of savedView.breaks) {
             const packDraft = { ...(next[item.id] || {}) };
             for (const pack of item.packs) {
               const packKey = pack.key || pack.name;
@@ -751,7 +791,6 @@ export default function StreamerHome() {
                           </div>
                           <ul className="space-y-3">
                             {row.breaks.map((breakRow) => {
-                              const ripped = rippedPacks(breakRow.packs);
                               return (
                                 <li
                                   key={breakRow.id}
@@ -765,27 +804,143 @@ export default function StreamerHome() {
                                       {money(breakRow.sales)}
                                     </span>
                                   </div>
-                                  {ripped.length === 0 ? (
-                                    <p className="mt-2 text-xs text-zinc-500">
-                                      No packs counted.
-                                    </p>
-                                  ) : (
-                                    <ul className="mt-2 space-y-1">
-                                      {ripped.map((pack) => (
-                                        <li
-                                          key={pack.key || pack.name}
-                                          className="flex items-center justify-between gap-3 text-xs"
-                                        >
-                                          <span className="min-w-0 truncate text-zinc-500">
-                                            {pack.name}
-                                          </span>
-                                          <span className="turbo-num text-sm text-zinc-800">
-                                            {pack.qty}
-                                          </span>
-                                        </li>
-                                      ))}
-                                    </ul>
-                                  )}
+                                  <div className="mt-3 space-y-2">
+                                    {breakRow.packs.length === 0 ? (
+                                      <p className="text-xs text-zinc-500">
+                                        Search inventory and add the packs for
+                                        this break.
+                                      </p>
+                                    ) : (
+                                      breakRow.packs.map((pack) => {
+                                        const packKey = pack.key || pack.name;
+                                        return (
+                                          <div
+                                            key={packKey}
+                                            className="flex items-center gap-2 text-sm text-zinc-800"
+                                          >
+                                            <span className="min-w-0 flex-1 leading-snug">
+                                              {pack.name}
+                                            </span>
+                                            <input
+                                              inputMode="numeric"
+                                              value={
+                                                drafts[breakRow.id]?.[packKey] ??
+                                                ""
+                                              }
+                                              onChange={(event) =>
+                                                setDrafts((prev) => ({
+                                                  ...prev,
+                                                  [breakRow.id]: {
+                                                    ...(prev[breakRow.id] || {}),
+                                                    [packKey]:
+                                                      event.target.value,
+                                                  },
+                                                }))
+                                              }
+                                              placeholder="0"
+                                              className="turbo-num w-20 rounded-xl border border-zinc-300 bg-white px-3 py-2 text-right text-base outline-none focus:border-zinc-900"
+                                            />
+                                            <button
+                                              type="button"
+                                              disabled={packBusy === breakRow.id}
+                                              onClick={() =>
+                                                void updateBreakProduct(
+                                                  breakRow.id,
+                                                  "remove",
+                                                  { costId: pack.key },
+                                                  row.streamId,
+                                                )
+                                              }
+                                              className="px-1 text-sm text-zinc-400"
+                                              aria-label={`Remove ${pack.name}`}
+                                            >
+                                              ✕
+                                            </button>
+                                          </div>
+                                        );
+                                      })
+                                    )}
+                                    <div className="pt-1">
+                                      <input
+                                        value={packQuery[breakRow.id] || ""}
+                                        onChange={(event) =>
+                                          setPackQuery((prev) => ({
+                                            ...prev,
+                                            [breakRow.id]: event.target.value,
+                                          }))
+                                        }
+                                        placeholder="Search packs to add"
+                                        className="w-full rounded-xl border border-zinc-300 bg-white px-3 py-2 text-sm outline-none placeholder:text-zinc-400 focus:border-zinc-900"
+                                      />
+                                      {(packQuery[breakRow.id] || "").trim() ? (
+                                        <ul className="mt-2 space-y-1">
+                                          {products
+                                            .filter((product) => {
+                                              const q = (
+                                                packQuery[breakRow.id] || ""
+                                              )
+                                                .trim()
+                                                .toLowerCase();
+                                              return product.name
+                                                .toLowerCase()
+                                                .includes(q);
+                                            })
+                                            .filter(
+                                              (product) =>
+                                                !breakRow.packs.some(
+                                                  (pack) =>
+                                                    (pack.barcode &&
+                                                      pack.barcode ===
+                                                        product.barcode) ||
+                                                    pack.name === product.name,
+                                                ),
+                                            )
+                                            .slice(0, 8)
+                                            .map((product) => (
+                                              <li key={product.barcode}>
+                                                <button
+                                                  type="button"
+                                                  disabled={
+                                                    packBusy === breakRow.id
+                                                  }
+                                                  onClick={() =>
+                                                    void updateBreakProduct(
+                                                      breakRow.id,
+                                                      "add",
+                                                      {
+                                                        barcode:
+                                                          product.barcode,
+                                                      },
+                                                      row.streamId,
+                                                    )
+                                                  }
+                                                  className="w-full rounded-xl bg-white px-3 py-2 text-left text-sm text-zinc-900"
+                                                >
+                                                  {product.name}
+                                                </button>
+                                              </li>
+                                            ))}
+                                        </ul>
+                                      ) : null}
+                                    </div>
+                                    {breakRow.packs.length > 0 && (
+                                      <button
+                                        type="button"
+                                        disabled={savingId === breakRow.id}
+                                        onClick={() =>
+                                          void savePacks(
+                                            breakRow.id,
+                                            row.streamId,
+                                          )
+                                        }
+                                        className="hub-save mt-2 w-full rounded-xl py-3.5 text-sm font-semibold disabled:opacity-50"
+                                      >
+                                        {savingId === breakRow.id
+                                          ? "Saving…"
+                                          : "Save packs"}
+                                      </button>
+                                    )}
+                                  </div>
                                 </li>
                               );
                             })}
